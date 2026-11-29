@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Accurate Online — Penyesuaian Persediaan (MOCK)</title>
+<!--
+  app_top.html — MOCK top document shell Accurate Online.
+
+  Semua selector yang dipakai unduh_xls_loop.py ada di sini (struktur
+  mengikuti bukti RECORDER.js + accurate_bot.py dari repo ini):
+    - input#txNomor            (wait_detail_open: input value == nomor)
+    - textarea#txKet           (JS_READ_KETERANGAN)
+    - i#btnPrint               (_click_print_button: poll #btnPrint visible)
+    - .dropdown-menu > a[data-bind="click: click"] > span#menuItem
+                              (JS_FIND_DROPDOWN_ITEM "Penyesuaian Persediaan")
+    - #print-preview-excel     (wait_report_overlay + JS_CLICK_BY_ID)
+    - #print-preview-close     (close_report)
+    - .form-tab-title.active + i.icon-cancel-2  (JS_MARK_CLOSE — close tab)
+    - .form-group input        (_focus_form)
+    - keydown Ctrl+P           (JS_DISPATCH_CTRL_P — utk nomor IA, bukan DFT)
+
+  Faithful ke SPA Accurate asli:
+    - Mode LIST: hanya #listHost (iframe level-1) yang ada di DOM —
+      form detail & tab strip DIHAPUS (dibuat dari <template> saat dibuka).
+      (JS_DETAIL_OPEN 'hasForm && !hasGrid' + scan teks jadi jujur.)
+    - Mode DETAIL: iframe list DI-REMOVE dari DOM; form + tab di-inject.
+    - Dropdown print + print overlay tetap app-level (static) — seperti
+      shell Accurate yang overlay-nya global.
+
+  Flow: click row (di frame_list) → window.top.openDetail(nomor)
+        → showDetail → print flow → download via /save
+        → close tab → closeDetail → iframe list DIKEMBALIKAN (DOM baru).
+-->
+<style>
+  * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+  body { margin:0; background:#eef1f5; color:#333; }
+  .topbar { background:#2c3e50; color:#fff; padding:8px 16px; font-size:14px; }
+  .topbar b { color:#f0ad4e; }
+  .module-tabs { background:#fff; border-bottom:1px solid #d5dce4; padding:4px 12px 0; }
+  .module-tab { display:inline-block; padding:8px 18px; font-size:13px;
+    border:1px solid #d5dce4; border-bottom:none; background:#f7f9fb;
+    border-radius:4px 4px 0 0; }
+  .module-tab.active { background:#fff; font-weight:600; border-top:2px solid #3498db; }
+  .workarea { padding:12px; }
+  /* ---- detail tab strip (form-tab-title = pola recorder Accurate) ---- */
+  .form-tabs { padding:6px 12px 0; background:#fff;
+    border-bottom:1px solid #d5dce4; }
+  .form-tab-title { display:inline-flex; align-items:center; gap:6px;
+    padding:6px 12px; font-size:12.5px; border:1px solid #d5dce4;
+    border-bottom:none; border-radius:4px 4px 0 0; background:#fff; }
+  .form-tab-title.active { font-weight:600; border-top:2px solid #27ae60; }
+  .form-tab-title button.close-tab { border:none; background:none; cursor:pointer;
+    padding:0; display:inline-flex; }
+  .form-tab-title button.close-tab:focus { outline:1px solid #888; }
+  i.icon-cancel-2 { display:inline-block; width:12px; height:12px;
+    background:#c0392b; position:relative; }
+  i.icon-cancel-2:before, i.icon-cancel-2:after { content:''; position:absolute;
+    left:5px; top:1px; width:2px; height:10px; background:#fff; }
+  i.icon-cancel-2:before { transform:rotate(45deg); }
+  i.icon-cancel-2:after  { transform:rotate(-45deg); }
+  /* ---- detail form ---- */
+  .transaction-form { background:#fff; border:1px solid #d5dce4;
+    padding:14px 18px; margin: 0 12px; }
+  .form-horizontal .form-group { margin-bottom:10px; }
+  .form-horizontal label { display:inline-block; width:130px; font-size:12px;
+    color:#667; }
+  .form-horizontal input[type=text], .form-horizontal textarea {
+    width:320px; padding:5px 7px; border:1px solid #c9d3dd; font-size:12.5px; }
+  /* ---- print icon + dropdown (pola recorder: i#btnPrint icn-navigation-printer) ---- */
+  .detail-toolbar { padding:8px 0; border-bottom:1px solid #e3e8ee; }
+  .tile { display:inline-block; position:relative; }
+  .tile .tile-content.icon { display:inline-flex; align-items:center; gap:6px;
+    padding:6px 10px; border:1px solid #c9d3dd; background:#fafbfc;
+    cursor:pointer; border-radius:3px; font-size:12.5px; }
+  i.icn-navigation-printer { display:inline-block; width:24px; height:24px;
+    background:#2980b9; }
+  ul.dropdown-menu { display:none; position:absolute; z-index:50; margin:2px 0 0 0;
+    list-style:none; padding:4px 0; background:#fff; border:1px solid #c9d3dd;
+    min-width:220px; box-shadow:0 4px 10px rgba(0,0,0,.12); }
+  ul.dropdown-menu.open { display:block; }
+  ul.dropdown-menu li a { display:block; padding:7px 14px; font-size:12.5px;
+    color:#2c3e50; text-decoration:none; cursor:pointer; }
+  ul.dropdown-menu li a:hover { background:#eef3f8; }
+  /* ---- print overlay report (pola recorder: metro window-overlay) ---- */
+  .metro.window-overlay { display:none; position:fixed; inset:0; z-index:999;
+    background:rgba(20,30,40,.55); }
+  .metro.window-overlay.open { display:block; }
+  .print-preview { position:absolute; top:6%; left:50%; transform:translateX(-50%);
+    width:640px; background:#fff; border-radius:4px; padding:0 0 14px;
+    box-shadow:0 10px 40px rgba(0,0,0,.3); }
+  .print-preview h3 { margin:0; padding:12px 18px; font-size:14px;
+    border-bottom:1px solid #e3e8ee; }
+  .print-preview .preview-body { height:220px; margin:14px 18px; background:#f4f6f8;
+    border:1px solid #dfe6ec; display:flex; align-items:center; justify-content:center;
+    color:#9aa7b2; font-size:13px; }
+  .print-preview .pp-actions { text-align:right; padding:0 18px; }
+  .btn-print-preview { display:inline-block; padding:7px 16px; margin-left:8px;
+    border-radius:3px; border:1px solid #c9d3dd; background:#fafbfc;
+    font-size:12.5px; cursor:pointer; }
+  .btn-print-preview.primary { background:#27ae60; border-color:#1e8449; color:#fff; }
+  /* ---- list host ---- */
+  #listHost iframe { width:100%; height:520px; border:1px solid #d5dce4;
+    background:#fff; }
+  .hint { font-size:11px; color:#8a97a3; margin-top:6px; }
+</style>
+</head>
+<body>
+<div class="topbar">Accurate Online <b>(MOCK — E2E test)</b> &nbsp;|&nbsp; Penyesuaian Persediaan</div>
+<div class="module-tabs">
+  <span class="module-tab">Dashboard</span>
+  <span class="module-tab">Persediaan</span>
+  <span class="module-tab active">Penyesuaian Persediaan</span>
+</div>
+
+<!-- ============ LIST VIEW (iframe LEVEL-1; grid ada di LEVEL-2) ============
+     Mode LIST: hanya elemen ini yang ada di DOM (detail dihapus — pola SPA).
+     iframe dibuat via JS (closeDetail) supaya query string (?empty=1)
+     dipropagasikan turun: app_top → frame_outer → frame_list. -->
+<div id="listHost"></div>
+<div class="hint">MOCK: klik baris di list membuka detail; Cetak → menu
+  #Penyesuaian Persediaan → overlay → UNDUH XLS menulis file via /save.</div>
+
+<!-- ============ TEMPLATES (di-inject hanya saat detail terbuka) ============ -->
+<template id="tplDetailTabs">
+  <div class="form-tab-title active" id="detailTab">
+    <span id="tabLabel">Draft - DFT.00000</span>
+    <button class="close-tab" type="button" title="Tutup tab">
+      <i class="icon-cancel-2"></i>
+    </button>
+  </div>
+</template>
+
+<template id="tplDetail">
+  <div class="transaction-form" id="detailForm">
+    <div class="form-horizontal">
+      <div class="form-group">
+        <label>Nomor</label>
+        <input type="text" id="txNomor" value="" readonly>
+      </div>
+      <div class="form-group">
+        <label>Tanggal</label>
+        <input type="text" id="txTanggal" value="06/11/2026" readonly>
+      </div>
+      <div class="form-group">
+        <label>Status</label>
+        <input type="text" id="txStatus" value="Draft" readonly>
+      </div>
+      <div class="form-group">
+        <label>Keterangan</label>
+        <textarea id="txKet" rows="2"></textarea>
+      </div>
+    </div>
+
+    <!-- toolbar Cetak: pola recorder — i#btnPrint + dropdown-menu -->
+    <div class="detail-toolbar">
+      <div class="tile">
+        <div class="tile-content icon" id="btnPrintWrap" title="Cetak">
+          <i id="btnPrint" class="icn-navigation-printer"></i> Cetak
+        </div>
+        <ul class="dropdown-menu" id="printMenu">
+          <li>
+            <a data-bind="click: click"><span id="menuItem">#Penyesuaian Persediaan</span></a>
+          </li>
+          <li>
+            <a data-bind="click: click"><span>#Penyesuaian Persediaan (Batch)</span></a>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- ============ PRINT OVERLAY (app-level, pola recorder metro window-overlay) ============ -->
+<div class="metro window-overlay" id="printOverlay">
+  <div class="print-preview" role="dialog" aria-label="Print Preview">
+    <h3 id="ppTitle">Print Preview — Penyesuaian Persediaan</h3>
+    <div class="preview-body" id="ppBody">(preview report — mock)</div>
+    <div class="pp-actions">
+      <button class="btn-print-preview" id="print-preview-close" type="button">Tutup</button>
+      <button class="btn-print-preview primary" id="print-preview-excel" type="button">UNDUH XLS</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ====== state ======
+  var currentNomor = null;
+  var listHost = document.getElementById('listHost');
+  var printOverlay = document.getElementById('printOverlay');
+
+  // Keterangan detail utk baris yang kolom Keterangan-nya kosong di grid
+  // (menguji jalur fallback read_keterangan_suffix → textarea).
+  var DETAIL_KET = {
+    'DFT.10003': 'Selisih fisik vs sistem',
+    'DFT.10007': 'Recount gudang 3',
+    'IA.2026.01.002': 'Adjustment harga jual'
+  };
+
+  // ====== SPA navigation: list <-> detail ======
+  // Detail form & tab strip dibuat dari <template> hanya saat detail terbuka
+  // (mode list: form TIDAK ada di DOM — seperti SPA Accurate asli, supaya
+  // deteksi 'detail open' dari skrip jujur).
+  var DETAIL_TPL = document.getElementById('tplDetail');
+  var DETAIL_TAB_TPL = document.getElementById('tplDetailTabs');
+  var detailRoot = null;
+
+  function showDetail(nomor, ket){
+    currentNomor = nomor;
+    // inject tab strip
+    var tabs = document.createElement('div');
+    tabs.className = 'form-tabs';
+    tabs.id = 'formTabs';
+    tabs.innerHTML = DETAIL_TAB_TPL.innerHTML;
+    // inject detail form
+    detailRoot = document.createElement('div');
+    detailRoot.id = 'detailRoot';
+    detailRoot.innerHTML = DETAIL_TPL.innerHTML;
+    document.body.insertBefore(tabs, listHost);
+    document.body.insertBefore(detailRoot, listHost);
+
+    detailRoot.querySelector('#txNomor').value = nomor;
+    detailRoot.querySelector('#txKet').value = DETAIL_KET[nomor] || ket || 'Keterangan ' + nomor;
+    tabs.querySelector('#tabLabel').textContent = (nomor.indexOf('DFT') === 0 ? 'Draft - ' : '') + nomor;
+    document.getElementById('ppTitle').textContent = 'Print Preview — ' + nomor;
+
+    // SPA: view list diganti detail — iframe DI-REMOVE dari DOM
+    // (.slick-viewport hilang total, seperti navigasi SPA Accurate asli).
+    listHost.style.display = 'none';
+    var old = listHost.querySelector('iframe');
+    if (old) old.remove();
+
+    // wire interaksi detail (DOM baru tiap kali dibuka)
+    tabs.querySelector('#detailTab').addEventListener('click', function(ev){
+      ev.preventDefault();
+      setTimeout(closeDetail, 50);
+    });
+    detailRoot.querySelector('#btnPrintWrap').addEventListener('click', function(ev){
+      ev.stopPropagation();
+      detailRoot.querySelector('#printMenu').classList.add('open');
+    });
+  }
+
+  function closeDetail(){
+    currentNomor = null;
+    if (detailRoot){ detailRoot.remove(); detailRoot = null; }
+    var tabs = document.getElementById('formTabs');
+    if (tabs) tabs.remove();
+    hideOverlay();
+    // SPA balik ke list — iframe BARU dibuat (DOM baru, grid baru).
+    // Query string (mis. ?empty=1) dipropagasikan ke frame list.
+    listHost.style.display = 'block';
+    if (!listHost.querySelector('iframe')){
+      var f = document.createElement('iframe');
+      f.id = 'outerFrame';
+      f.src = '/frame_outer.html' + window.location.search;
+      listHost.appendChild(f);
+    }
+  }
+
+  // dipanggil dari frame_list (level-2) via window.top.openDetail.
+  // NOTE: wrapper TIDAK boleh menimpa nama fungsi yang sama (self-shadowing
+  // bug → infinite setTimeout chain, detail tidak pernah muncul).
+  window.openDetail = function(nomor, ket){
+    // deferred — biarkan event dispatch selesai sebelum iframe di-remove
+    // (menghindari execute JS di frame yang sedang di-detach).
+    setTimeout(function(){ showDetail(nomor, ket); }, 50);
+  };
+
+  // ====== print flow (2-step, pola v6 console; dropdown ikut form detail) ======
+  // menu item diklik via JS_FIND_DROPDOWN_ITEM + clickSeq — event bubbling
+  // sampai <ul class="dropdown-menu"> (delegasi):
+  document.addEventListener('click', function(ev){
+    var a = ev.target && ev.target.closest ? ev.target.closest('.dropdown-menu a') : null;
+    if (!a) return;
+    var txt = (a.textContent || '').trim();
+    if (txt.indexOf('#Penyesuaian Persediaan') !== -1){
+      var menu = ev.target.closest('.dropdown-menu');
+      setTimeout(function(){
+        menu.classList.remove('open');
+        showOverlay();
+      }, 30);
+    } else {
+      ev.target.closest('.dropdown-menu').classList.remove('open');
+    }
+  });
+
+  function showOverlay(){ printOverlay.classList.add('open'); }
+  function hideOverlay(){ printOverlay.classList.remove('open'); }
+
+  // ====== UNDUH XLS — tulis file via /save (mensimulasikan download Chrome) ======
+  document.getElementById('print-preview-excel').addEventListener('click', function(){
+    var nomor = currentNomor || 'NA';
+    var fname = 'Penyesuaian Persediaan ' + nomor + '.xls';
+    fetch('/save?name=' + encodeURIComponent(fname))
+      .then(function(r){ return r.json(); })
+      .then(function(){ setTimeout(hideOverlay, 30); })
+      .catch(function(){ setTimeout(hideOverlay, 30); });
+  });
+  document.getElementById('print-preview-close').addEventListener('click', function(){
+    hideOverlay();
+  });
+
+  // ====== Ctrl+P → overlay (jalur nomor IA — DFT tidak pakai ini) ======
+  // JS_DISPATCH_CTRL_P mengirim keydown ke top doc + semua iframe doc.
+  document.addEventListener('keydown', function(e){
+    if (e.ctrlKey && (e.key === 'p' || e.key === 'P' || e.keyCode === 80)){
+      e.preventDefault();
+      if (detailRoot){ showOverlay(); }
+    }
+  });
+
+  // start: pastikan state list (detail tertutup)
+  closeDetail();
+</script>
+</body>
+</html>

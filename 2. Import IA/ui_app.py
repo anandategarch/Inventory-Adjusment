@@ -1,6 +1,17 @@
 """
-ui_app.py — tampilan aplikasi Import IA (v5.8, pasangan accurate_bot.py v4.12).
+ui_app.py — tampilan aplikasi Import IA (v5.9, pasangan accurate_bot.py v4.12).
 Tab: Otomasi | Database COA & Keterangan | Download Draft IA | Download SJ GIS | Screen Shot Power BI.
+
+v5.9: HONEST EXIT CODE pipeline Download Draft IA. Bug: log popup menampilkan
+  'SELESAI (kode 0) — OK 0, GAGAL 0' padahal unduh_xls_loop.py gagal total
+  (exit 1, '0 transaksi terbaca') — exit code script TIDAK PERNAH
+  dipropagasikan (dl_done selalu 0 kecuali user STOP). Fix:
+  1. _dl_worker simpan exit code tahap [UNDUH] → dl_done pakai kode ASLI.
+  2. Pasangan unduh_xls_loop.py v7.4 sekarang emit marker yang cocok dengan
+     parser lama UI: 'SIKLUS i/n' (progress bar), 'SIKLUS SELESAI' (counter
+     OK), '[ERROR] E_XXX :' (counter GAGAL), 'Berhasil diunduh : N' +
+     'Gagal   : N' (rekap akhir). Dulu format script tidak pernah match
+     parser → counter OK/GAGAL selalu 0/0 walau 12/12 sukses.
 
 v5.8: TRACE PEMINDAHAN DOKUMEN — "tampilkan riwayat mereka beneran dipindah ke
   folder mana, jangan ada silent error". v5.7 cuma log path RELATIF + hitungan
@@ -2583,6 +2594,7 @@ class AutoImportApp(tk.Tk):
     def _dl_worker(self, stages):
         final_success = final_fail = None
         overall_ok = True
+        unduh_code = None  # v5.9: exit code ASLI tahap [UNDUH]
         env = {**os.environ, "IA_UI_MODE": "1", "IA_FILTER_BRANCHES": self.dl_branches, "PYTHONIOENCODING": "utf-8"}
         for path, prefix in stages:
             self.ui_queue.put(("dl_log", f"{prefix} Menjalankan: {os.path.basename(path)}"))
@@ -2630,6 +2642,15 @@ class AutoImportApp(tk.Tk):
             if prefix == "[FILTER]" and code != 0:
                 self.ui_queue.put(("dl_error", f"Tahap filter berhenti dengan kode {code}. Pipeline dihentikan."))
                 return
+            # v5.9: PROPAGASI exit code tahap [UNDUH]. Dulu 'dl_done' selalu
+            # kode 0 (overall_ok cuma false kalau user STOP) → log popup
+            # menampilkan 'SELESAI (kode 0) — OK 0, GAGAL 0' padahal script
+            # gagal total ('0 transaksi terbaca' exit 1). Sekarang kode yang
+            # ditampilkan = kode exit script unduh yang sebenarnya.
+            if prefix == "[UNDUH]":
+                unduh_code = code
+                if code != 0:
+                    overall_ok = False
             if self.dl_stop.is_set():
                 self.ui_queue.put(("dl_log", f"{prefix} Dihentikan oleh pengguna."))
                 overall_ok = False
@@ -2638,7 +2659,10 @@ class AutoImportApp(tk.Tk):
             succ = final_success
         if final_fail is not None:
             fail = final_fail
-        self.ui_queue.put(("dl_done", 0 if overall_ok else 1, succ, fail))
+        # v5.9: kalau tahap [UNDUH] exit != 0 tapi counter line tidak terparse,
+        # tampilkan minimal kode error yang jujur (bukan 'kode 0').
+        done_code = unduh_code if unduh_code is not None else (0 if overall_ok else 1)
+        self.ui_queue.put(("dl_done", done_code, succ, fail))
 
     # ================= LAIN-LAIN =================
     def set_today(self):

@@ -48,6 +48,10 @@ Inventory-Adjusment/
     └── build_exe.bat       (packaging to .exe — niche)
 ```
 
+Plus `tests/` — bukti end-to-end fix (mock Accurate + harness 3 fase:
+reproduksi bug dengan script lama → bukti fix 12/12 unduhan → diagnostik
+grid kosong). Jalankan `python tests/run_e2e.py` (lihat `tests/README.md`).
+
 ## Tool Details
 
 ### 1. Download Draft IA
@@ -162,6 +166,7 @@ auto-detect & tanpa diagnosis — kalau 9223 dipakai proses lain, pakai `BUKA_CH
 
 ## Changelog
 
+- **v7.4 / ui v5.9 / tests/** (unduh_xls_loop / ui_app / E2E proof): FIX bug "Download Draft IA — 0 transaksi terbaca + no such element: btnRefresh/btnToggleList". Akar masalah GANDA: (1) `find_list_frame` cuma scan window handle aktif + iframe level-1 (grid di tab lain / iframe bertingkat tidak pernah ketemu — padahal `filter_pembuat_data.py` sudah punya `find_list_tab()` iterasi semua handle); (2) `hard_reset_list` cari tombol via `find_element` di top document saja, padahal `btnRefresh`/`btnToggleList` hidup DI DALAM iframe (bukti: accurate_bot.py harus pakai JS recursing-iframe); (3) bug cross-realm `instanceof` di `JS_VIS` — elemen iframe selalu dianggap invisible → semua JS scan iframe gagal diam-diam; (4) UI tampil "SELESAI (kode 0)" padahal exit 1 + counter OK/GAGAL selalu 0/0 (exit code tidak dipropagasikan + format output tidak match parser UI). Fix: `JS_LOCATE_GRID` (scan rekursif depth≤4) + `find_list_frame` multi-tab; `hard_reset_list` 3-layer (deep-scan tombol refresh → btnToggleList → reload tab last resort); pesan error jujur (bedakan "grid ADA tapi 0 baris" vs "grid tidak ditemukan" + dump diagnostik semua tab); `JS_VIS` cross-realm fix; marker `SIKLUS i/n` / `SIKLUS SELESAI` / `[ERROR] E_XXX :` / `Berhasil diunduh : N` (parser UI kini jalan); UI v5.9 propagasi exit code asli. **BUKTI: `tests/run_e2e.py` — 20/20 PASS** (FASE 1 reproduksi error user persis dengan script lama; FASE 2 script baru 12/12 transaksi diunduh + rename suffix di mock Accurate grid-iframe-bertingkat + tab pengganggu; FASE 3 grid kosong gagal jujur exit 1). Lihat `tests/README.md`.
 - **Shortcut** (BUKA_CHROME_DEBUG.bat + chrome_debug.ps1): Chrome debugging SEKALI KLIK tanpa buka aplikasi — replika tombol "Buka Chrome Debug" (auto-port 9222-9225, anti-throttle flags, tutup instance lama tanpa port, cek /json/version 30s + diagnosis, sinkron port ke ui_settings.json tanpa BOM). Lihat bagian "Shortcut Sekali Klik".
 - **v5.7** (ui_app.py): FITUR BARU tab Download SJ GIS — "Pindahkan ke Folder Induk": parse alamat dari nama file (`IT.YYYY.MM.NNNNN_DD-MM-YYYY_B.xxxx.RESTO.ext` → `[induk]/RESTO/TAHUN/MM.BULAN/HARI/`), tombol Simpan Alamat Induk + Pilih Folder Sumber + Pindahkan, folder dibuat otomatis, konflik skip (tidak menimpa), nama tidak match skip + alasan, log per file + ringkasan. Terbukti dengan uji parser + pemindahan file nyata + uji konflik run-2.
 - **v4.12/ui v5.6** (accurate_bot/ui_app): fix kritis 'Gagal upload: module selenium.webdriver.support has no attribute expected_conditions' (bug proxy EC lazy-import; terbukti dengan Selenium asli + Chromium asli attach port 9222).

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Google (MOCK decoy tab)</title>
+<!--
+  decoy.html — tab PENGGANGGU. Mereplikasi skenario user: Chrome debug
+  multi-tab, tab AKTIF bukan tab Accurate (sisa filter/print/tab lain).
+  Skrip lama cuma scan window handle aktif → grid "tidak ketemu" walau
+  tab Accurate hidup di sebelahnya.
+-->
+<style>
+  body { font-family: Arial, sans-serif; margin:0; padding:40px 60px; }
+  .logo { font-size:44px; color:#4285f4; font-weight:700; }
+  input[type=text] { width:420px; padding:10px 14px; font-size:15px;
+    border:1px solid #dfe1e5; border-radius:20px; }
+  .btns { margin-top:14px; }
+  button { padding:9px 18px; margin-right:8px; font-size:14px;
+    border:1px solid #f1f3f4; background:#f8f9fa; border-radius:4px;
+    cursor:pointer; }
+  </style>
+</head>
+<body>
+<div class="logo">Google (MOCK)</div>
+<div><input type="text" placeholder="Cari sesuatu..."></div>
+<div class="btns">
+  <button>Google Search</button>
+  <button>I'm Feeling Lucky</button>
+</div>
+</body>
+</html>

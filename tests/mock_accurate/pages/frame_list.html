@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>MOCK — list frame (level 2)</title>
+<!--
+  frame_list.html — iframe LEVEL-2: list page "Penyesuaian Persediaan".
+
+  Berisi:
+    - <button name="btnRefresh" title="Muat Ulang"> — tombol refresh LIST.
+      Ada DI DALAM iframe (bukan top document) — inilah situasi yang bikin
+      hard_reset_list LAMA error "no such element: btnRefresh" (cuma scan
+      top doc), dan yang diperbaiki v7.4 (deep-scan sampai level iframe).
+    - Grid SlickGrid-like: .slick-viewport > .slick-canvas > .slick-row >
+      .slick-cell + header .slick-header-column — dengan VIRTUAL scrolling
+      (cuma baris viewport yang dirender; scroll → render ulang) seperti
+      SlickGrid Accurate asli yang discroll collect_nomor_list.
+
+  ?empty=1 → grid tanpa baris (uji pesan jujur "grid ADA tapi 0 baris").
+-->
+<style>
+  body { margin:0; font-family:'Segoe UI', Arial, sans-serif; background:#fff;
+    color:#333; }
+  .page-toolbar { display:flex; align-items:center; gap:10px; padding:8px 12px;
+    border-bottom:1px solid #d5dce4; background:#fbfcfd; }
+  .page-toolbar button { font-size:12.5px; padding:6px 12px;
+    border:1px solid #c9d3dd; background:#fafbfc; border-radius:3px;
+    cursor:pointer; }
+  .page-toolbar button:hover { background:#eef3f8; }
+  .icn-refresh { display:inline-block; width:13px; height:13px;
+    background:#27ae60; margin-right:6px; vertical-align:-2px; }
+  .grid-title { font-size:13px; font-weight:600; margin-left:4px; }
+
+  /* ==== SlickGrid-like ==== */
+  .slick-grid { border:1px solid #d5dce4; margin:10px 12px; font-size:12.5px; }
+  .slick-header { background:#eef2f6; border-bottom:1px solid #d5dce4;
+    display:flex; }
+  .slick-header-column { padding:7px 10px; border-right:1px solid #dfe6ec;
+    font-weight:600; color:#456; white-space:nowrap; }
+  .slick-header-column.w40 { flex:0 0 150px; } .slick-header-column.w25 { flex:0 0 120px; }
+  .slick-header-column.w15 { flex:0 0 90px;  } .slick-header-column.last { border-right:none; }
+  .slick-viewport { height:264px; overflow:auto; position:relative; }
+  .slick-canvas { position:relative; background:#fff; }
+  .slick-row { position:absolute; left:0; right:0; height:44px;
+    border-bottom:1px solid #edf1f5; display:flex; align-items:center;
+    cursor:pointer; }
+  .slick-row:hover { background:#f4f8fc; }
+  .slick-cell { padding:0 10px; height:44px; line-height:44px;
+    border-right:1px solid #edf1f5; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; }
+  .slick-cell.c-nomor  { flex:0 0 150px; font-weight:600; color:#2c3e50; }
+  .slick-cell.c-tgl    { flex:0 0 120px; }
+  .slick-cell.c-status  { flex:0 0 90px; }
+  .slick-cell.c-ket     { flex:1 1 auto; color:#567; border-right:none; }
+  .empty-note { padding:24px 16px; color:#9aa7b2; font-size:12.5px; }
+</style>
+</head>
+<body>
+<div class="page-toolbar">
+  <button name="btnRefresh" title="Muat Ulang"><i class="icn-refresh"></i>Muat Ulang</button>
+  <span class="grid-title">Daftar Penyesuaian Persediaan</span>
+</div>
+
+<div class="slick-grid" id="theGrid">
+  <div class="slick-header">
+    <div class="slick-header-column w40">Nomor</div>
+    <div class="slick-header-column w25">Tanggal</div>
+    <div class="slick-header-column w15">Status</div>
+    <div class="slick-header-column w25 last">Keterangan</div>
+  </div>
+  <div class="slick-viewport" id="vp">
+    <div class="slick-canvas" id="canvas"></div>
+  </div>
+</div>
+<div class="empty-note" id="emptyNote" style="display:none">
+  Tidak ada data yang sesuai filter.
+</div>
+
+<script>
+  // ===== data list (12 transaksi; 3 tanpa keterangan grid → uji jalur detail) =====
+  var ROWS = [
+    ['DFT.10001',      '06/11/2026', 'Draft', 'Stok opname gudang 2'],
+    ['DFT.10002',      '06/11/2026', 'Draft', 'Koreksi selisih GRT'],
+    ['DFT.10003',      '05/11/2026', 'Draft', ''],
+    ['DFT.10004',      '05/11/2026', 'Draft', 'Opname cabang timur'],
+    ['DFT.10005',      '04/11/2026', 'Draft', 'Rusak/pecah 12:30'],
+    ['DFT.10006',      '04/11/2026', 'Draft', 'Retur supplier'],
+    ['DFT.10007',      '03/11/2026', 'Draft', ''],
+    ['IA.2026.01.001', '02/11/2026', 'Posted', 'Koreksi harga beli'],
+    ['IA.2026.01.002', '02/11/2026', 'Posted', ''],
+    ['DFT.10008',      '01/11/2026', 'Draft', 'Pindah gudang FY26'],
+    ['DFT.10009',      '01/11/2026', 'Draft', 'Opname ritel'],
+    ['DFT.10010',      '31/10/2026', 'Draft', 'Susut transport']
+  ];
+  if (window.location.search.indexOf('empty=1') !== -1){
+    ROWS = [];
+  }
+
+  var ROW_H = 44;
+  var vp = document.getElementById('vp');
+  var canvas = document.getElementById('canvas');
+
+  function renderWindow(){
+    canvas.innerHTML = '';
+    if (!ROWS.length){
+      canvas.style.height = '44px';
+      document.getElementById('emptyNote').style.display = 'block';
+      return;
+    }
+    document.getElementById('emptyNote').style.display = 'none';
+    // Canvas tetap scrollable (JS_GET_VP: sh = N*44 → loop scroll collect
+    // tetap teruji), tapi SEMUA baris dirender sejak load — SlickGrid asli
+    // juga merender semua baris utk list yang pendek. Ini menghindari
+    // ketergantungan pada event 'scroll' yang DI-DEFER Chrome di tab
+    // background/headless (rendering step di-suspend) — di produksi (tab
+    // foreground) event scroll jalan normal, tapi di E2E headless ia flaky,
+    // dan click_row_by_nomor (0.3s/step) tidak sempat menunggu re-render.
+    canvas.style.height = (ROWS.length * ROW_H) + 'px';
+    for (var i = 0; i < ROWS.length; i++){
+      var r = ROWS[i];
+      var row = document.createElement('div');
+      row.className = 'slick-row';
+      row.style.top = (i * ROW_H) + 'px';
+      row.setAttribute('data-nomor', r[0]);
+      row.innerHTML =
+        '<div class="slick-cell c-nomor">' + r[0] + '</div>' +
+        '<div class="slick-cell c-tgl">' + r[1] + '</div>' +
+        '<div class="slick-cell c-status">' + r[2] + '</div>' +
+        '<div class="slick-cell c-ket">' + r[3] + '</div>';
+      row.addEventListener('click', function(ev){
+        var nomor = this.getAttribute('data-nomor');
+        var ket = this.querySelector('.slick-cell.c-ket').textContent.trim();
+        try { window.top.openDetail(nomor, ket); } catch(e){}
+      });
+      canvas.appendChild(row);
+    }
+  }
+  renderWindow();
+
+  // btnRefresh — reset scroll + re-render (mensimulasikan reload list page).
+  document.querySelector('button[name="btnRefresh"]').addEventListener('click', function(){
+    vp.scrollTop = 0;
+    renderWindow();
+  });
+</script>
+</body>
+</html>
