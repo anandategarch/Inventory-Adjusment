@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>MOCK SJ — list frame (level 2)</title>
+<!--
+  sj_list.html — iframe LEVEL-2: list page "PEMINDAHAN BARANG" (Download SJ
+  GIS E2E — download_sj_gis.py v8.18).
+
+  Berisi (semua di dalam iframe level-2 — target deep-scan v8.18):
+    - input[name='keyword'] + button.btn-search  (JS_SET_KEYWORD + JS_SET
+      search_kode)
+    - button[name='btnRefresh']                  (refresh list)
+    - Grid SlickGrid-like: .slick-viewport > .slick-canvas > .slick-row >
+      .slick-cell — JS_FIND_ROW_WITH_KODE menandai row (data-fl-target=1)
+      dan cell berisi kode (data-fl-target=2), lalu click_cell_open_detail
+      mengirim JS clickSeq → event BUBBLE ke row → window.top.openDetail.
+
+  Teks "Pemindahan Barang" ada di judul grid — komponen skor +5 pada
+  JS_LOCATE_SJ_LIST (memilih LIST Pemindahan Barang, bukan list module lain).
+
+  ?empty=1 → grid tanpa baris.
+-->
+<style>
+  body { margin:0; font-family:'Segoe UI', Arial, sans-serif; background:#fff;
+    color:#333; }
+  .page-toolbar { display:flex; align-items:center; gap:8px; padding:8px 12px;
+    border-bottom:1px solid #d5dce4; background:#fbfcfd; }
+  .page-toolbar input[type=text] { width:220px; padding:6px 9px; font-size:12.5px;
+    border:1px solid #c9d3dd; border-radius:3px; }
+  .page-toolbar button { font-size:12.5px; padding:6px 12px;
+    border:1px solid #c9d3dd; background:#fafbfc; border-radius:3px;
+    cursor:pointer; }
+  .page-toolbar button:hover { background:#eef3f8; }
+  button.btn-search { background:#27ae60; border-color:#1e8449; color:#fff; }
+  .icn-refresh { display:inline-block; width:13px; height:13px;
+    background:#27ae60; margin-right:6px; vertical-align:-2px; }
+  .grid-title { font-size:13px; font-weight:600; margin-left:4px; }
+
+  /* ==== SlickGrid-like ==== */
+  .slick-grid { border:1px solid #d5dce4; margin:10px 12px; font-size:12.5px; }
+  .slick-header { background:#eef2f6; border-bottom:1px solid #d5dce4;
+    display:flex; }
+  .slick-header-column { padding:7px 10px; border-right:1px solid #dfe6ec;
+    font-weight:600; color:#456; white-space:nowrap; }
+  .slick-header-column.w40 { flex:0 0 150px; } .slick-header-column.w25 { flex:0 0 120px; }
+  .slick-header-column.w15 { flex:0 0 90px;  } .slick-header-column.last { border-right:none; }
+  .slick-viewport { height:264px; overflow:auto; position:relative; }
+  .slick-canvas { position:relative; background:#fff; }
+  .slick-row { position:absolute; left:0; right:0; height:44px;
+    border-bottom:1px solid #edf1f5; display:flex; align-items:center;
+    cursor:pointer; }
+  .slick-row:hover { background:#f4f8fc; }
+  .slick-cell { padding:0 10px; height:44px; line-height:44px;
+    border-right:1px solid #edf1f5; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; }
+  .slick-cell.c-nomor  { flex:0 0 150px; font-weight:600; color:#2c3e50; }
+  .slick-cell.c-tgl    { flex:0 0 120px; }
+  .slick-cell.c-status  { flex:0 0 90px; }
+  .slick-cell.c-ket     { flex:1 1 auto; color:#567; border-right:none; }
+  .empty-note { padding:24px 16px; color:#9aa7b2; font-size:12.5px; }
+</style>
+</head>
+<body>
+<div class="page-toolbar">
+  <input type="text" name="keyword" id="kw" placeholder="Cari nomor transaksi...">
+  <button class="btn-search" name="btnSearch" type="button">Cari</button>
+  <button name="btnRefresh" title="Muat Ulang" type="button"><i class="icn-refresh"></i>Muat Ulang</button>
+  <span class="grid-title">Daftar Pemindahan Barang</span>
+</div>
+
+<div class="slick-grid" id="theGrid">
+  <div class="slick-header">
+    <div class="slick-header-column w40">Nomor</div>
+    <div class="slick-header-column w25">Tanggal</div>
+    <div class="slick-header-column w15">Status</div>
+    <div class="slick-header-column w25 last">Keterangan</div>
+  </div>
+  <div class="slick-viewport" id="vp">
+    <div class="slick-canvas" id="canvas"></div>
+  </div>
+</div>
+<div class="empty-note" id="emptyNote" style="display:none">
+  Tidak ada data yang sesuai filter.
+</div>
+
+<script>
+  // ===== data list (4 SJ; 2 dipakai E2E, 2 decoy) =====
+  var ROWS = [
+    ['IT.2026.12.00374', '06/12/2026', 'Posted', 'Pindah stok Gudang Utama'],
+    ['IT.2026.12.00266', '05/12/2026', 'Posted', 'Pindah stok toko cabang'],
+    ['IT.2026.12.00101', '04/12/2026', 'Posted', 'Transfer antar gudang'],
+    ['IT.2026.12.00099', '03/12/2026', 'Draft',  'Pindah barang retur']
+  ];
+  if (window.location.search.indexOf('empty=1') !== -1){
+    ROWS = [];
+  }
+  var filtered = ROWS.slice();
+
+  var ROW_H = 44;
+  var vp = document.getElementById('vp');
+  var canvas = document.getElementById('canvas');
+
+  function renderWindow(){
+    canvas.innerHTML = '';
+    if (!filtered.length){
+      canvas.style.height = '44px';
+      document.getElementById('emptyNote').style.display = 'block';
+      return;
+    }
+    document.getElementById('emptyNote').style.display = 'none';
+    canvas.style.height = (filtered.length * ROW_H) + 'px';
+    for (var i = 0; i < filtered.length; i++){
+      var r = filtered[i];
+      var row = document.createElement('div');
+      row.className = 'slick-row';
+      row.style.top = (i * ROW_H) + 'px';
+      row.setAttribute('data-nomor', r[0]);
+      row.innerHTML =
+        '<div class="slick-cell c-nomor">' + r[0] + '</div>' +
+        '<div class="slick-cell c-tgl">' + r[1] + '</div>' +
+        '<div class="slick-cell c-status">' + r[2] + '</div>' +
+        '<div class="slick-cell c-ket">' + r[3] + '</div>';
+      // klik pada CELL bubble ke row — sama seperti SlickGrid asli yang
+      // bind onClick di row (click_cell_open_detail men-click cell).
+      row.addEventListener('click', function(ev){
+        var nomor = this.getAttribute('data-nomor');
+        try { window.top.openDetail(nomor); } catch(e){}
+      });
+      canvas.appendChild(row);
+    }
+  }
+
+  function doSearch(){
+    var kw = (document.getElementById('kw').value || '').trim();
+    filtered = kw ? ROWS.filter(function(r){ return r[0].indexOf(kw) !== -1; })
+                  : ROWS.slice();
+    renderWindow();
+  }
+
+  document.querySelector('button.btn-search').addEventListener('click', doSearch);
+  document.getElementById('kw').addEventListener('keyup', function(e){
+    if (e.key === 'Enter') doSearch();
+  });
+  // btnRefresh — reset scroll + re-render (mensimulasikan reload list page).
+  document.querySelector('button[name="btnRefresh"]').addEventListener('click', function(){
+    vp.scrollTop = 0;
+    doSearch();
+  });
+
+  renderWindow();
+</script>
+</body>
+</html>

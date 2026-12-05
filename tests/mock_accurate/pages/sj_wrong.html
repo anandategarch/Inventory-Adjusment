@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Accurate Online — Dashboard (MOCK)</title>
+<!--
+  sj_wrong.html — MOCK halaman SALAH untuk FAIL PATH E2E Download SJ GIS
+  (download_sj_gis.py v8.18 — honest exit code).
+
+  Reproduksi kondisi ketika LIST Pemindahan Barang TIDAK terbuka di Chrome
+  debug (persis keluhan user: "Frame list FAIL" padahal harusnya tool bilang
+  halaman list belum dibuka). Halaman ini DELIBERATE:
+    - TANPA input[name='keyword']
+    - TANPA .slick-viewport / .slick-row
+    - TANPA iframe
+    - TANPA teks "Pemindahan Barang"
+  → JS_LOCATE_SJ_LIST harus found:false di SEMUA tab → find_list_frame
+    return None → script keluar exit 1 + dump diagnostik [DIAG] tiap tab.
+-->
+<style>
+  * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+  body { margin:0; background:#eef1f5; color:#333; }
+  .topbar { background:#2c3e50; color:#fff; padding:8px 16px; font-size:14px; }
+  .module-tabs { background:#fff; border-bottom:1px solid #d5dce4; padding:4px 12px 0; }
+  .module-tab { display:inline-block; padding:8px 18px; font-size:13px;
+    border:1px solid #d5dce4; border-bottom:none; background:#f7f9fb;
+    border-radius:4px 4px 0 0; }
+  .module-tab.active { background:#fff; font-weight:600; border-top:2px solid #3498db; }
+  .cards { display:flex; gap:12px; padding:16px 12px; flex-wrap:wrap; }
+  .card { background:#fff; border:1px solid #d5dce4; border-radius:4px;
+    padding:14px 18px; min-width:200px; font-size:13px; }
+  .card h4 { margin:0 0 6px; font-size:13px; color:#567; }
+  .card .num { font-size:22px; font-weight:700; color:#2c3e50; }
+</style>
+</head>
+<body>
+<div class="topbar">Accurate Online (MOCK — E2E SJ fail path)</div>
+<div class="module-tabs">
+  <span class="module-tab active">Dashboard</span>
+  <span class="module-tab">Persediaan</span>
+  <span class="module-tab">Penjualan</span>
+</div>
+<div class="cards">
+  <div class="card"><h4>Penjualan Hari Ini</h4><div class="num">128</div></div>
+  <div class="card"><h4>Invoice Belum Bayar</h4><div class="num">7</div></div>
+  <div class="card"><h4>Produk Stok Menipis</h4><div class="num">12</div></div>
+</div>
+</body>
+</html>

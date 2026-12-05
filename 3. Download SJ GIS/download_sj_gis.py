@@ -20,6 +20,22 @@ Flow per kode (berdasarkan recording manual — selector persis):
 
 Marker untuk UI (ui_app.py): baris "SJ_RESULT_FAIL: ..." di akhir berisi
 daftar kode yang gagal.
+
+v8.18 — FIX "Frame list FAIL" (log user 21:54:18, 2 kode gagal):
+  - find_list_frame LAMA cuma scan top document + iframe LEVEL-1 dari tab
+    AKTIF — kalau LIST Pemindahan Barang hidup di iframe level-2+ ATAU di
+    tab lain, grid tak pernah ketemu (persis akar masalah Draft IA yang
+    sudah dibukukan fix v7.4 di unduh_xls_loop.py).
+  - Sekarang: iterasi SEMUA window handle (tab) + JS rekursif kedalaman 5
+    (JS_LOCATE_SJ_LIST) + skoring (keyword input, slick-viewport, teks
+    'Pemindahan Barang') → pilih frame dengan skor tertinggi.
+  - reframe() window-aware: deskriptor "win|<handle>|<i.j.k>".
+  - SEMUA pencarian elemen penting jadi deep-scan rekursif (dropdown,
+    panel attachment, tombol close, tab 'Info lainnya', Cabang, Tanggal,
+    btnToggleList) — elemen bisa hidup di iframe level berapa pun.
+  - Gagal 'Frame list' → dump diagnostik SEMUA tab ([DIAG]) supaya user
+    tahu Chrome ada di halaman apa.
+  - Exit code JUJUR: ada kode gagal → exit 1 (UI tetap parse marker).
 """
 import os
 import sys
@@ -178,28 +194,138 @@ def switch_top(driver):
     try: driver.switch_to.default_content()
     except: pass
 
-def find_list_frame(driver, timeout=12):
-    end = time.time() + timeout
-    SEL = ".slick-viewport, .slick-row, input[name='keyword']"
-    while time.time() < end:
-        switch_top(driver)
-        if driver.find_elements(By.CSS_SELECTOR, SEL): return "top"
-        for i, fr in enumerate(driver.find_elements(By.CSS_SELECTOR, "iframe, frame")):
+# ------------------------------------------------------------
+# v8.18 — JS locator LIST page Pemindahan Barang: REKURSIF (depth<=5)
+# + skoring. Akar masalah "Frame list FAIL" (log user 21:54:18):
+#   - find_list_frame LAMA hanya scan top document + iframe LEVEL-1,
+#     TIDAK PERNAH iterasi window handle (tab). Kalau halaman LIST
+#     hidup di tab lain / di iframe level-2+ (struktur Accurate yang
+#     dibuktikan fix v7.4 di unduh_xls_loop.py), grid tidak akan
+#     pernah ketemu — padahal halaman kebuka.
+# Skoring: keyword input (paling spesifik LIST) = 3, slick-viewport = 2,
+# teks "Pemindahan Barang" di dokumen itu = +5 — supaya kalau user
+# juga buka list module lain (mis. Penyesuaian Persediaan), tool tetap
+# memilih tab/frame LIST Pemindahan Barang, bukan grid module lain.
+# ------------------------------------------------------------
+JS_LOCATE_SJ_LIST = """
+return (function(){
+  function findList(doc, path, depth){
+    if (depth > 5) return null;
+    var kw = null, vp = null, rows = 0;
+    try { kw = doc.querySelector("input[name='keyword']"); } catch(e){}
+    try { vp = doc.querySelector('.slick-viewport'); } catch(e){}
+    try { rows = doc.querySelectorAll('.slick-row').length; } catch(e){}
+    if (kw || vp){
+      var t = '';
+      try { t = (doc.title || '') + ' ' + (((doc.body && doc.body.innerText) || '')).slice(0, 2000); } catch(e){}
+      var pb = /pemindahan\\s*barang/i.test(t);
+      var score = (kw ? 3 : 0) + (vp ? 2 : 0) + (pb ? 5 : 0);
+      return {path: path, kw: !!kw, pb: pb, rows: rows, score: score};
+    }
+    var frs;
+    try { frs = doc.querySelectorAll('iframe, frame'); } catch(e){ return null; }
+    var best = null;
+    for (var i=0;i<frs.length;i++){
+      var d = null;
+      try { d = frs[i].contentDocument; } catch(e){}
+      if (!d) continue;
+      var r = findList(d, path.concat([i]), depth+1);
+      if (r && (!best || r.score > best.score)) best = r;
+    }
+    return best;
+  }
+  var hit = findList(document, [], 0);
+  return {found: !!hit, path: hit ? hit.path : null, kw: hit ? hit.kw : false,
+          pb: hit ? hit.pb : false, rows: hit ? hit.rows : 0,
+          score: hit ? hit.score : 0};
+})()
+"""
+
+def find_list_frame(driver, timeout=15):
+    """v8.18: cari frame DOM yang berisi LIST Pemindahan Barang. Iterasi
+    SEMUA window handle (tab) + scan iframe bertingkat (rekursif, depth<=5)
+    — port dari fix v7.4 unduh_xls_loop.py (akar masalah sama). Pilih
+    kandidat dengan skor tertinggi; leave context DI DALAM frame list
+    (window handle + iframe path). Return deskriptor frame:
+      "win|<handle>|<i.j.k>"  (v8.18 — window + iframe path)
+      "top" / "iframe[N]"     (format lama, kompatibilitas) — tidak
+                              dipakai lagi oleh fungsi ini.
+    atau None kalau tidak ketemu (context dipulihkan ke kondisi awal)."""
+    start = time.time()
+    orig_handle = None
+    try: orig_handle = driver.current_window_handle
+    except Exception: pass
+    while time.time() - start < timeout:
+        cur = None
+        try: cur = driver.current_window_handle
+        except Exception: pass
+        handles = []
+        try: handles = driver.window_handles
+        except Exception: pass
+        ordered = ([h for h in handles if h == cur] if cur else []) + \
+                  [h for h in handles if h != cur]
+        best = None  # (score, handle, path)
+        for h in ordered:
+            if h == cur:
+                try: driver.switch_to.default_content()
+                except Exception: pass
+            else:
+                try: driver.switch_to.window(h)
+                except Exception: continue  # tab tertutup di tengah scan
             try:
-                switch_top(driver); driver.switch_to.frame(fr)
-                if driver.find_elements(By.CSS_SELECTOR, SEL): return f"iframe[{i}]"
-            except: continue
-        switch_top(driver); time.sleep(0.25)
+                loc = driver.execute_script(JS_LOCATE_SJ_LIST)
+            except Exception:
+                loc = None
+            if loc and loc.get("found"):
+                score = int(loc.get("score") or 0)
+                if score >= 2 and (best is None or score > best[0]):
+                    best = (score, h, loc.get("path") or [])
+        if best:
+            score, h, path = best
+            try: driver.switch_to.window(h)
+            except Exception: pass
+            if switch_path(driver, path):
+                return f"win|{h}|" + ".".join(str(i) for i in (path or []))
+        time.sleep(0.25)
+    # Gagal — pulihkan context ke kondisi awal (jangan tinggalkan driver di tab acak)
+    try:
+        if orig_handle: driver.switch_to.window(orig_handle)
+        driver.switch_to.default_content()
+    except Exception: pass
     return None
 
 def reframe(driver, fr):
-    if fr and fr != "top":
-        try:
-            switch_top(driver)
-            ifs = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
-            idx = int(fr.split("[")[1].split("]")[0]) if "[" in fr else -1
-            if 0 <= idx < len(ifs): driver.switch_to.frame(ifs[idx])
-        except: pass
+    """v8.18: masuk kembali ke context frame list. Mendukung deskriptor baru
+    "win|<handle>|<i.j.k>" (switch window handle + walk iframe path) dan
+    format lama ("top" / "iframe[N]") demi kompatibilitas."""
+    try:
+        switch_top(driver)
+        if not fr or fr == "top":
+            return
+        if fr.startswith("win|"):
+            parts = fr.split("|")
+            if len(parts) >= 3:
+                handle = parts[1]
+                path = [int(x) for x in parts[2].split(".") if x != ""]
+                cur = None
+                try: cur = driver.current_window_handle
+                except Exception: pass
+                if handle and handle != cur:
+                    try:
+                        if handle in driver.window_handles:
+                            driver.switch_to.window(handle)
+                    except Exception: pass
+                for i in path:
+                    frames = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
+                    if 0 <= i < len(frames): driver.switch_to.frame(frames[i])
+                    else: return
+            return
+        # format lama: "iframe[N]"
+        idx = int(fr.split("[")[1].split("]")[0]) if "[" in fr else -1
+        ifs = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
+        if 0 <= idx < len(ifs): driver.switch_to.frame(ifs[idx])
+    except Exception:
+        pass
 
 def switch_path(driver, path):
     switch_top(driver)
@@ -208,6 +334,38 @@ def switch_path(driver, path):
         if 0 <= i < len(frames): driver.switch_to.frame(frames[i])
         else: return False
     return True
+
+def dump_tabs_diagnostic(driver):
+    """v8.18: dump state SEMUA tab saat 'Frame list FAIL' — bikin error jadi
+    actionable (port dari pelajaran v7.4 unduh_xls_loop.py). User dulu cuma
+    lihat 'Frame list FAIL' tanpa tahu Chrome sebenernya ada di halaman apa."""
+    try:
+        handles = driver.window_handles
+        say(f"  [DIAG] {len(handles)} tab terbuka di Chrome debug:")
+        for h in handles:
+            try:
+                driver.switch_to.window(h)
+                url = (driver.current_url or "")[:110]
+                title = (driver.title or "")[:50]
+                loc = None
+                try:
+                    driver.switch_to.default_content()
+                    loc = driver.execute_script(JS_LOCATE_SJ_LIST)
+                except Exception:
+                    loc = None
+                grid = "-"
+                if loc and loc.get("found"):
+                    grid = ("LIST ADA (keyword)" if loc.get("kw") else "grid ADA")
+                    if loc.get("pb"): grid += " + teks 'Pemindahan Barang'"
+                    grid += f", rows={loc.get('rows')}"
+                say(f"    - [{title}] {url} | {grid}")
+            except Exception:
+                say("    - (tab tidak terbaca / sudah tertutup)")
+    except Exception as e:
+        say(f"  [DIAG] gagal dump tabs: {e}")
+    finally:
+        try: driver.switch_to.default_content()
+        except Exception: pass
 
 def smart_click(driver, el, retries=3):
     for _ in range(retries):
@@ -347,6 +505,170 @@ return (function(nomor){
 })(arguments[0])
 """
 
+# ------------------------------------------------------------
+# v8.18 — DEEP-SCAN JS HELPERS (rekursif ke dalam iframe).
+# Pelajaran v7.4 (unduh_xls_loop.py): elemen Accurate (btnToggleList,
+# dropdown, panel, tombol close) bisa hidup DI DALAM iframe bertingkat —
+# scan top-document saja (cara lama) diam-diam gagal dan cuma
+# menghasilkan warning "tidak ketemu". Semua helper di bawah scan
+# rekursif (depth tak terbatas via contentDocument, same-origin).
+# ------------------------------------------------------------
+
+# Klik button[name='btnToggleList'] / data-bind toggleList — DI MANA PUN
+# dia berada (top doc atau iframe level berapa pun). Dipakai cleanup +
+# recover_to_list. (Bukti repos: btnToggleList hidup di iframe outer —
+# accurate_bot.py & mock tests/mock_accurate/pages/frame_outer.html.)
+JS_CLICK_TOGGLE_LIST_DEEP = JS_VIS + """
+return (function(){
+  function clickSeq(el){
+    if (!el) return false;
+    try { el.scrollIntoView({block:'center'}); } catch(e){}
+    const init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1, composed:true};
+    for (const t of ['pointerdown','mousedown','pointerup','mouseup','click']){
+      try { el.dispatchEvent(new MouseEvent(t, init)); } catch(e){}
+    }
+    return true;
+  }
+  function scan(doc){
+    const btns = doc.querySelectorAll("button[name='btnToggleList'], button[data-bind*='toggleList']");
+    for (let i=0;i<btns.length;i++){
+      if (vis(btns[i])) return clickSeq(btns[i]);
+    }
+    const fr = doc.querySelectorAll('iframe, frame');
+    for (let j=0;j<fr.length;j++){
+      try{ const d=fr[j].contentDocument; if(d && scan(d)) return true; }catch(e){}
+    }
+    return false;
+  }
+  return scan(document);
+})()
+"""
+
+# Cari + tandai (data-fl-target=1) tombol #btnCommentAttachment / fallback
+# i.icn-navigation-attachment — rekursif. Return {path, how} supaya
+# find_marked(path) bisa mengambil elemennya untuk di-click via clickSeq.
+JS_FIND_BTN_COMMENT = JS_VIS + """
+return (function(){
+  function scan(doc, path){
+    const btn = doc.getElementById('btnCommentAttachment');
+    if (btn && vis(btn)){
+      btn.setAttribute('data-fl-target','1');
+      return {path: path, how: 'id'};
+    }
+    const icns = doc.querySelectorAll('i.icn-navigation-attachment');
+    for (let i=0;i<icns.length;i++){
+      if (vis(icns[i])){
+        icns[i].setAttribute('data-fl-target','1');
+        return {path: path, how: 'class'};
+      }
+    }
+    const fr = doc.querySelectorAll('iframe, frame');
+    for (let j=0;j<fr.length;j++){
+      try{ const d=fr[j].contentDocument; if(!d) continue;
+           const r=scan(d, path.concat([j])); if(r) return r; }catch(e){}
+    }
+    return null;
+  }
+  return scan(document, []);
+})()
+"""
+
+# Tutup overlay attachment: cari button.btn-close DI DALAM window-overlay /
+# window / metro-window / caption — rekursif, klik via native events.
+JS_CLOSE_OVERLAY_DEEP = JS_VIS + """
+return (function(){
+  function clickSeq(el){
+    if (!el) return false;
+    try { el.scrollIntoView({block:'center'}); } catch(e){}
+    const init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1, composed:true};
+    for (const t of ['pointerdown','mousedown','pointerup','mouseup','click']){
+      try { el.dispatchEvent(new MouseEvent(t, init)); } catch(e){}
+    }
+    return true;
+  }
+  function scan(doc){
+    const sels = ['div.window-overlay button.btn-close', '.window button.btn-close',
+                  '.metro-window button.btn-close', 'div.caption button.btn-close'];
+    for (let s=0;s<sels.length;s++){
+      const btns = doc.querySelectorAll(sels[s]);
+      for (let i=0;i<btns.length;i++){
+        if (vis(btns[i])) return clickSeq(btns[i]);
+      }
+    }
+    const fr = doc.querySelectorAll('iframe, frame');
+    for (let j=0;j<fr.length;j++){
+      try{ const d=fr[j].contentDocument; if(d && scan(d)) return true; }catch(e){}
+    }
+    return false;
+  }
+  return scan(document);
+})()
+"""
+
+# Cek panel attachment (div[id^='accurate__company__attachment']) visible —
+# rekursif (dulu find_elements top-doc saja).
+JS_ANY_PANEL_VISIBLE = JS_VIS + """
+return (function(){
+  function scan(doc){
+    const panels = doc.querySelectorAll("div[id^='accurate__company__attachment']");
+    for (let i=0;i<panels.length;i++){
+      if (vis(panels[i])) return true;
+    }
+    const fr = doc.querySelectorAll('iframe, frame');
+    for (let j=0;j<fr.length;j++){
+      try{ const d=fr[j].contentDocument; if(d && scan(d)) return true; }catch(e){}
+    }
+    return false;
+  }
+  return scan(document);
+})()
+"""
+
+# Cek kode masih ada di tab strip (module-tab / form-tab-title) — rekursif
+# (dulu find_elements top-doc saja). Dipakai verify close_detail_tab.
+JS_KODE_IN_TABS = JS_VIS + """
+return (function(kode){
+  function scan(doc){
+    const tabs = doc.querySelectorAll('div.module-tab, div.form-tab-title');
+    for (let i=0;i<tabs.length;i++){
+      if (!vis(tabs[i])) continue;
+      if ((tabs[i].innerText || '').indexOf(kode) !== -1) return true;
+    }
+    const fr = doc.querySelectorAll('iframe, frame');
+    for (let j=0;j<fr.length;j++){
+      try{ const d=fr[j].contentDocument; if(d && scan(d)) return true; }catch(e){}
+    }
+    return false;
+  }
+  return scan(document);
+})(arguments[0])
+"""
+
+# v8.18: 'list ready' setelah close detail — REKURSIF (keyword input list
+# bisa hidup di iframe level-2+, dulu find_elements top-doc saja → selalu
+# WARN di setup nested-iframe).
+JS_LIST_READY = """
+return (function(){
+  function scan(doc){
+    var inps;
+    try { inps = doc.querySelectorAll("input[name='keyword']"); } catch(e){ return false; }
+    for (var i=0;i<inps.length;i++){
+      try {
+        var st = window.getComputedStyle(inps[i]);
+        if (st.display!=='none' && st.visibility!=='hidden' && inps[i].offsetWidth>0) return true;
+      } catch(e){}
+    }
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return false; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(d && scan(d)) return true; }catch(e){}
+    }
+    return false;
+  }
+  return scan(document);
+})()
+"""
+
 # ============================================================
 # JS CLICK SEQUENCES — native MouseEvent dispatch (trigger SlickGrid onClick)
 # ============================================================
@@ -419,49 +741,67 @@ return (function(kode){
 # ============================================================
 JS_DIAG_STATE = JS_VIS + """
 return (function(){
-  var btn = document.querySelector('#btnCommentAttachment');
-  var btnVisible = (btn && vis(btn));
-  var uls = document.querySelectorAll('ul.drop-left');
-  var ulVisible = 0;
-  for (var i=0;i<uls.length;i++) if (vis(uls[i])) ulVisible++;
-  // v8.14.1: separate MAIN module tab vs SUB-tab (detail SJ form).
-  // MAIN tab (div.module-tab) = top-level nav e.g. "Pemindahan Barang". JANGAN di-close.
-  // SUB-tab (div.form-tab-title) = detail SJ form e.g. "Data Baru", "IT.xxx". Boleh di-close.
-  var mainTabs = document.querySelectorAll('div.module-tab');
-  var subTabs = document.querySelectorAll('div.form-tab-title');
-  var mainTabTexts = [];
-  var subTabTexts = [];
-  for (var i=0;i<mainTabs.length;i++) {
-    if (vis(mainTabs[i])) {
-      var t = (mainTabs[i].innerText || '').trim();
-      if (t && t.length < 80) mainTabTexts.push(t);
+  // v8.18: scan REKURSIF ke dalam iframe — state detail form bisa hidup
+  // di frame level berapa pun (dulu top-document saja).
+  var out = {btn:false, dropleft_total:0, dropleft_visible:0,
+             mainTabTexts:[], subTabTexts:[], detailKode:null};
+  function scan(doc){
+    try {
+      var btn = doc.querySelector('#btnCommentAttachment');
+      if (btn && vis(btn)) out.btn = true;
+    } catch(e){}
+    try {
+      var uls = doc.querySelectorAll('ul.drop-left');
+      for (var i=0;i<uls.length;i++){
+        out.dropleft_total++;
+        if (vis(uls[i])) out.dropleft_visible++;
+      }
+    } catch(e){}
+    // v8.14.1: MAIN module tab vs SUB-tab (detail SJ form).
+    // MAIN tab (div.module-tab) = top-level nav e.g. "Pemindahan Barang". JANGAN di-close.
+    // SUB-tab (div.form-tab-title) = detail SJ form e.g. "Data Baru", "IT.xxx". Boleh di-close.
+    try {
+      var mainTabs = doc.querySelectorAll('div.module-tab');
+      for (var i=0;i<mainTabs.length;i++) {
+        if (vis(mainTabs[i])) {
+          var t = (mainTabs[i].innerText || '').trim();
+          if (t && t.length < 80 && out.mainTabTexts.length < 5) out.mainTabTexts.push(t);
+        }
+      }
+      var subTabs = doc.querySelectorAll('div.form-tab-title');
+      for (var j=0;j<subTabs.length;j++) {
+        if (vis(subTabs[j])) {
+          var st = (subTabs[j].innerText || '').trim();
+          if (st && st.length < 80 && out.subTabTexts.length < 5) out.subTabTexts.push(st);
+        }
+      }
+    } catch(e){}
+    try {
+      var inps = doc.querySelectorAll('input');
+      for (var k=0;k<inps.length;k++) {
+        var v = (inps[k].value || '').trim();
+        if (v.indexOf('IT.') === 0 && vis(inps[k])) {
+          if (!out.detailKode) out.detailKode = v;
+          break;
+        }
+      }
+    } catch(e){}
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(d) scan(d); }catch(e){}
     }
   }
-  for (var i=0;i<subTabs.length;i++) {
-    if (vis(subTabs[i])) {
-      var t = (subTabs[i].innerText || '').trim();
-      if (t && t.length < 80) subTabTexts.push(t);
-    }
-  }
-  // Cek input value=IT.* (indikasi detail form open utk kode IT)
-  var detailKode = null;
-  var inps = document.querySelectorAll('input');
-  for (var i=0;i<inps.length;i++) {
-    var v = (inps[i].value || '').trim();
-    if (v.indexOf('IT.') === 0 && vis(inps[i])) {
-      detailKode = v;
-      break;
-    }
-  }
+  scan(document);
   return {
-    btnCommentAttachment_visible: btnVisible,
-    dropleft_total: uls.length,
-    dropleft_visible: ulVisible,
-    main_tab_count: mainTabTexts.length,
-    main_tab_texts: mainTabTexts.slice(0, 5),
-    sub_tab_count: subTabTexts.length,
-    sub_tab_texts: subTabTexts.slice(0, 5),
-    detail_input_kode: detailKode
+    btnCommentAttachment_visible: out.btn,
+    dropleft_total: out.dropleft_total,
+    dropleft_visible: out.dropleft_visible,
+    main_tab_count: out.mainTabTexts.length,
+    main_tab_texts: out.mainTabTexts,
+    sub_tab_count: out.subTabTexts.length,
+    sub_tab_texts: out.subTabTexts,
+    detail_input_kode: out.detailKode
   };
 })();
 """
@@ -517,35 +857,44 @@ return (function(){
   //           - starts with 'Data Baru' (placeholder unsaved SJ)
   //           - starts with 'IT.' (kode SJ)
   //           Kalau text kosong / beda pattern → SKIP (defensive).
-  var btns = document.querySelectorAll('i.icon-cancel-2.smaller, i[class*="icon-cancel-2"]');
-  for (var i=0;i<btns.length;i++){
-    var b = btns[i];
-    if (!vis(b)) continue;
-    
-    // Layer A: cari ancestor sub-tab (form-tab-title).
-    // Kalau TIDAK ada → ini bukan sub-tab close button → SKIP.
-    var subAncestor = b.closest('div.form-tab-title, .form-tab, li.form-tab-title, .trans-detail-tab');
-    if (!subAncestor) continue;
-    
-    // Layer B: cek text pattern sub-tab.
-    var subText = (subAncestor.innerText || '').trim();
-    if (!subText) continue;  // skip text kosong (defensive)
-    // Hanya close sub-tab yang match pattern SJ:
-    //   - 'Data Baru ...' (unlintil SJ, sering muncul saat user buka SJ baru tanpa save)
-    //   - 'IT.xxxx' (kode SJ)
-    var isSJPattern = (subText.indexOf('Data Baru') === 0) || (subText.indexOf('IT.') === 0);
-    if (!isSJPattern) continue;  // skip — bukan SJ detail tab
-    
-    try {
-      b.scrollIntoView({block:'center'});
-      var init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1};
-      ['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(t){
-        try { b.dispatchEvent(new MouseEvent(t, init)); } catch(e){}
-      });
-      return true;  // success, close 1 sub-tab
-    } catch(e) { continue; }
+  // v8.18: scan REKURSIF ke dalam iframe (sub-tab strip bisa hidup di frame).
+  function scanDoc(doc){
+    var btns = doc.querySelectorAll('i.icon-cancel-2.smaller, i[class*="icon-cancel-2"]');
+    for (var i=0;i<btns.length;i++){
+      var b = btns[i];
+      if (!vis(b)) continue;
+
+      // Layer A: cari ancestor sub-tab (form-tab-title).
+      // Kalau TIDAK ada → ini bukan sub-tab close button → SKIP.
+      var subAncestor = b.closest('div.form-tab-title, .form-tab, li.form-tab-title, .trans-detail-tab');
+      if (!subAncestor) continue;
+
+      // Layer B: cek text pattern sub-tab.
+      var subText = (subAncestor.innerText || '').trim();
+      if (!subText) continue;  // skip text kosong (defensive)
+      // Hanya close sub-tab yang match pattern SJ:
+      //   - 'Data Baru ...' (unlintil SJ, sering muncul saat user buka SJ baru tanpa save)
+      //   - 'IT.xxxx' (kode SJ)
+      var isSJPattern = (subText.indexOf('Data Baru') === 0) || (subText.indexOf('IT.') === 0);
+      if (!isSJPattern) continue;  // skip — bukan SJ detail tab
+
+      try {
+        b.scrollIntoView({block:'center'});
+        var init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1};
+        ['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(t){
+          try { b.dispatchEvent(new MouseEvent(t, init)); } catch(e){}
+        });
+        return true;  // success, close 1 sub-tab
+      } catch(e) { continue; }
+    }
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return false; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(d && scanDoc(d)) return true; }catch(e){}
+    }
+    return false;  // no more SJ-pattern sub-tab to close
   }
-  return false;  // no more SJ-pattern sub-tab to close
+  return scanDoc(document);
 })();
 """
 
@@ -698,37 +1047,36 @@ def wait_detail_open(driver, kode, timeout=15):
 def click_comment_attachment(driver):
     """Klik i#btnCommentAttachment via JS clickSeq (native MouseEvent) — ActionChains nggak reliable
     buat trigger jQuery dropdown handler Accurate (sama kayak cell click issue v8.1).
-    v8.4: PRIMARY = JS clickSeq SINGLE (no dblclick — dblclick bisa toggle/close dropdown)."""
-    switch_top(driver)
-    # Priority 1: by id, click via JS clickSeq (native events) — paling reliable buat jQuery handler
+    v8.4: PRIMARY = JS clickSeq SINGLE (no dblclick — dblclick bisa toggle/close dropdown).
+    v8.18: cari tombol via deep-scan REKURSIF (JS_FIND_BTN_COMMENT) — tombol bisa
+    hidup di dalam iframe, dulu find_element(By.ID) top-doc saja."""
     try:
-        btn = driver.find_element(By.ID, "btnCommentAttachment")
-        if btn:
-            # scroll into view dulu biar event dispatch kena target
-            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", btn)
-            # dispatch native single-click sequence (pointerdown+mousedown+pointerup+mouseup+click)
-            driver.execute_script(JS_CLICK_SEQ_SINGLE, btn)
-            return "JS_CLICKSEQ"
+        switch_top(driver)
+        loc = driver.execute_script(JS_FIND_BTN_COMMENT)
+    except Exception as e:
+        say(f"  [WARNING] deep-scan btnCommentAttachment gagal: {e}")
+        loc = None
+    if not loc:
+        return None
+    el = find_marked(driver, loc.get("path") or [], timeout=3)
+    if not el:
+        return None
+    # v8.18.1 FIX: HAPUS mark setelah klik — kalau tidak, i#btnCommentAttachment
+    # tetap membawa data-fl-target="1", dan find_marked() di
+    # click_first_dropdown_item mengambil elemen PERTAMA ber-mark di document
+    # order (btnCommentAttachment, BUKAN <a> dropdown yang baru ditandai) →
+    # klik dropdown jatuh ke tombol lama → panel attachment tidak pernah
+    # terbuka → E_DOWNLOAD_ICON. (Terbukti oleh E2E fase SJ-happy.)
+    try:
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
+        driver.execute_script(JS_CLICK_SEQ_SINGLE, el)
+        clear_mark(driver, loc.get("path") or [])
+        return "JS_CLICKSEQ_" + str(loc.get("how", "?")).upper()
     except Exception as e:
         say(f"  [WARNING] JS clickSeq on btnCommentAttachment failed: {e}")
-    # Fallback 1: ActionChains (lama) — kalau JS clickSeq somehow gagal
-    try:
-        btn = driver.find_element(By.ID, "btnCommentAttachment")
-        if btn:
-            return smart_click(driver, btn)
-    except: pass
-    # Fallback 2: by class i.icn-navigation-attachment, click via JS clickSeq
-    try:
-        btns = driver.find_elements(By.CSS_SELECTOR, "i.icn-navigation-attachment")
-        for btn in btns:
-            try:
-                if btn.is_displayed():
-                    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", btn)
-                    driver.execute_script(JS_CLICK_SEQ_SINGLE, btn)
-                    return "JS_CLICKSEQ_CLASS"
-            except: continue
-    except: pass
-    return None
+        clear_mark(driver, loc.get("path") or [])
+    # Fallback: ActionChains (lama) — kalau JS clickSeq somehow gagal
+    return smart_click(driver, el)
 
 # ============================================================
 # STEP 4: CLICK FIRST <a> IN DROPDOWN (.drop-left)
@@ -737,45 +1085,67 @@ def click_comment_attachment(driver):
 # (yg muncul setelah klik btnCommentAttachment). Ini cegah klik Dashboard link.
 JS_COUNT_DROPLEFT = JS_VIS + """
 return (function(){
-  var uls = document.querySelectorAll('ul.drop-left');
-  var visible = 0;
-  for (var i=0;i<uls.length;i++){
-    if (vis(uls[i])) visible++;
+  // v8.18: scan REKURSIF — dropdown bisa hidup di dalam iframe.
+  var out = {total:0, visible:0};
+  function scan(doc){
+    var uls;
+    try { uls = doc.querySelectorAll('ul.drop-left'); } catch(e){ return; }
+    for (var i=0;i<uls.length;i++){
+      out.total++;
+      if (vis(uls[i])) out.visible++;
+    }
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(d) scan(d); }catch(e){}
+    }
   }
-  return {total: uls.length, visible: visible};
+  scan(document);
+  return out;
 })();
 """
 
 JS_FIND_NEW_DROPDOWN_A = JS_VIS + """
 return (function(beforeVisible){
   var ATTR='data-fl-target';
-  var uls = document.querySelectorAll('ul.drop-left');  // HANYA drop-left, bukan ul generik
-  var found = null;
-  for (var i=0;i<uls.length;i++){
-    var ul = uls[i];
-    if (!vis(ul)) continue;
-    var r = ul.getBoundingClientRect();
-    if (r.width<=0 || r.height<=0) continue;
-    // Cari <a> pertama yg visible di dropdown ini
-    var links = ul.querySelectorAll('a, li > a');
-    for (var j=0;j<links.length;j++){
-      var a = links[j];
-      if (!vis(a)) continue;
-      var t = (a.innerText||'').trim();
-      if (!t || t.length > 40) continue;
-      // EXCLUDE link Dashboard/main-menu (href #module-accurate__dashboard)
-      var href = (a.getAttribute('href')||'');
-      if (href.indexOf('dashboard') !== -1) continue;
-      // v8.11: PREFER "Dokumen *" (asterisk = has document). Only return <a> with
-      // text containing '*'. 'Dokumen' (no asterisk) -> skip -> null -> E_DROPDOWN
-      // (honest, no document). User confirmed: 'Dokumen' (no asterisk) = no document,
-      // no need to click, current E_DROPDOWN handling OK.
-      if (t.indexOf('*') === -1) continue;  // skip 'Dokumen' (no asterisk) — no document
-      a.setAttribute(ATTR,'1');
-      return {text:t, href:href.slice(0,80), idx:i};
+  // v8.18: scan REKURSIF + return PATH iframe tempat <a> ditemukan
+  // (find_marked(path) di Python pakai path ini utk switch context).
+  function scan(doc, path){
+    var uls;
+    try { uls = doc.querySelectorAll('ul.drop-left'); } catch(e){ return null; }
+    for (var i=0;i<uls.length;i++){
+      var ul = uls[i];
+      if (!vis(ul)) continue;
+      var r = ul.getBoundingClientRect();
+      if (r.width<=0 || r.height<=0) continue;
+      // Cari <a> pertama yg visible di dropdown ini
+      var links = ul.querySelectorAll('a, li > a');
+      for (var j=0;j<links.length;j++){
+        var a = links[j];
+        if (!vis(a)) continue;
+        var t = (a.innerText||'').trim();
+        if (!t || t.length > 40) continue;
+        // EXCLUDE link Dashboard/main-menu (href #module-accurate__dashboard)
+        var href = (a.getAttribute('href')||'');
+        if (href.indexOf('dashboard') !== -1) continue;
+        // v8.11: PREFER "Dokumen *" (asterisk = has document). Only return <a> with
+        // text containing '*'. 'Dokumen' (no asterisk) -> skip -> null -> E_DROPDOWN
+        // (honest, no document). User confirmed: 'Dokumen' (no asterisk) = no document,
+        // no need to click, current E_DROPDOWN handling OK.
+        if (t.indexOf('*') === -1) continue;  // skip 'Dokumen' (no asterisk) — no document
+        a.setAttribute(ATTR,'1');
+        return {text:t, href:href.slice(0,80), idx:i, path:path};
+      }
     }
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return null; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(!d) continue;
+           var res=scan(d, path.concat([f])); if(res) return res; }catch(e){}
+    }
+    return null;
   }
-  return null;
+  return scan(document, []);
 })(arguments[0]);
 """
 
@@ -794,22 +1164,28 @@ def click_first_dropdown_item(driver, timeout=8):
     end = time.time() + timeout
     while time.time() < end:
         switch_top(driver)
+        # v8.18.1: bersihkan mark data-fl-target=1 BASI sebelum scan —
+        # supaya find_marked() di bawah pasti mengambil <a> dropdown yang
+        # BARU ditandai (bukan elemen lama yang lupa di-clear, mis. sisa
+        # btnCommentAttachment). JS di bawah menandai ulang tiap iterasi.
+        try: clear_mark(driver, [])
+        except Exception: pass
         try:
             ux = driver.execute_script(JS_FIND_NEW_DROPDOWN_A, before.get("visible",0))
             if ux:
                 say(f"      [found] dropdown <a>: text='{ux.get('text','')}' href='{ux.get('href','')[:40]}'")
-                el = find_marked(driver, [], timeout=2)
+                el = find_marked(driver, ux.get("path") or [], timeout=2)
                 if el:
                     driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
                     try:
                         driver.execute_script(JS_CLICK_SEQ_SINGLE, el)
-                        clear_mark(driver, [])
+                        clear_mark(driver, ux.get("path") or [])
                         return "JS_CLICKSEQ"
                     except Exception as e:
                         say(f"      [WARNING] JS clickSeq gagal: {e}, fallback ActionChains")
-                        clear_mark(driver, [])
+                        clear_mark(driver, ux.get("path") or [])
                         how = smart_click(driver, el)
-                        clear_mark(driver, [])
+                        clear_mark(driver, ux.get("path") or [])
                         return how
         except: pass
         time.sleep(0.4)
@@ -828,16 +1204,14 @@ def click_first_dropdown_item(driver, timeout=8):
 # STEP 5: WAIT ATTACHMENT PANEL + CLICK icon-download-2
 # ============================================================
 def wait_attachment_panel(driver, timeout=15):
-    """Tunggu div[id^='accurate__company__attachment'] visible."""
+    """Tunggu div[id^='accurate__company__attachment'] visible.
+    v8.18: cek via deep-scan rekursif (dulu find_elements top-doc saja)."""
     end = time.time() + timeout
     while time.time() < end:
         try:
             switch_top(driver)
-            panels = driver.find_elements(By.CSS_SELECTOR, "div[id^='accurate__company__attachment']")
-            for p in panels:
-                try:
-                    if p.is_displayed(): return True
-                except: continue
+            if driver.execute_script(JS_ANY_PANEL_VISIBLE):
+                return True
         except: pass
         time.sleep(0.5)
     return False
@@ -847,22 +1221,33 @@ def wait_attachment_panel(driver, timeout=15):
 JS_FIND_DOWNLOAD_ICON = JS_VIS + """
 return (function(){
   var ATTR='data-fl-target';
-  var panels = document.querySelectorAll("div[id^='accurate__company__attachment']");
-  for (var p=0;p<panels.length;p++){
-    var panel = panels[p];
-    if (!vis(panel)) continue;
-    var icons = panel.querySelectorAll('i.icon-download-2, i[class*="icon-download"]');
-    for (var i=0;i<icons.length;i++){
-      var ic = icons[i];
-      if (!vis(ic)) continue;
-      var a = ic.closest('a');
-      if (a && vis(a)){
-        a.setAttribute(ATTR,'1');
-        return {text:(a.innerText||'').trim().slice(0,40), href:(a.getAttribute('href')||'').slice(0,100), panel:panel.id};
+  // v8.18: scan REKURSIF + return PATH iframe tempat <a> ditemukan.
+  function scan(doc, path){
+    var panels;
+    try { panels = doc.querySelectorAll("div[id^='accurate__company__attachment']"); } catch(e){ return null; }
+    for (var p=0;p<panels.length;p++){
+      var panel = panels[p];
+      if (!vis(panel)) continue;
+      var icons = panel.querySelectorAll('i.icon-download-2, i[class*="icon-download"]');
+      for (var i=0;i<icons.length;i++){
+        var ic = icons[i];
+        if (!vis(ic)) continue;
+        var a = ic.closest('a');
+        if (a && vis(a)){
+          a.setAttribute(ATTR,'1');
+          return {text:(a.innerText||'').trim().slice(0,40), href:(a.getAttribute('href')||'').slice(0,100), panel:panel.id, path:path};
+        }
       }
     }
+    var fr;
+    try { fr = doc.querySelectorAll('iframe, frame'); } catch(e){ return null; }
+    for (var f=0;f<fr.length;f++){
+      try{ var d=fr[f].contentDocument; if(!d) continue;
+           var res=scan(d, path.concat([f])); if(res) return res; }catch(e){}
+    }
+    return null;
   }
-  return null;
+  return scan(document, []);
 })();
 """
 
@@ -874,10 +1259,10 @@ def click_download_icon(driver, timeout=10):
         try:
             ux = driver.execute_script(JS_FIND_DOWNLOAD_ICON)
             if ux:
-                el = find_marked(driver, [], timeout=2)
+                el = find_marked(driver, ux.get("path") or [], timeout=2)
                 if el:
                     how = smart_click(driver, el)
-                    clear_mark(driver, [])
+                    clear_mark(driver, ux.get("path") or [])
                     return how
         except: pass
         time.sleep(0.4)
@@ -888,27 +1273,15 @@ def click_download_icon(driver, timeout=10):
 # ============================================================
 def close_attachment_overlay(driver, timeout=5):
     """Tutup overlay attachment. FIX v8.1: priority div.window-overlay button.btn-close
-    (bukan btn-close generik yg bisa kena tombol lain)."""
+    (bukan btn-close generik yg bisa kena tombol lain).
+    v8.18: cari + klik via deep-scan REKURSIF (overlay bisa hidup di dalam
+    iframe — dulu find_elements top-doc saja)."""
     end = time.time() + timeout
     while time.time() < end:
         switch_top(driver)
         try:
-            # Priority 1: btn-close di dalam window-overlay (attachment dialog)
-            btns = driver.find_elements(By.CSS_SELECTOR, "div.window-overlay button.btn-close, .window button.btn-close, .metro-window button.btn-close")
-            for btn in btns:
-                try:
-                    if btn.is_displayed():
-                        smart_click(driver, btn)
-                        return True
-                except: continue
-            # Priority 2: caption bar btn-close
-            btns = driver.find_elements(By.CSS_SELECTOR, "div.caption button.btn-close")
-            for btn in btns:
-                try:
-                    if btn.is_displayed():
-                        smart_click(driver, btn)
-                        return True
-                except: continue
+            if driver.execute_script(JS_CLOSE_OVERLAY_DEEP):
+                return True
         except: pass
         time.sleep(0.4)
     return False
@@ -941,10 +1314,9 @@ def close_detail_tab(driver, kode, timeout=10):
         # verify: cek tab (elemen berisi kode) masih ada?
         switch_top(driver)
         still_open = driver.execute_script(JS_DETAIL_OPEN, kode)  # JS_DETAIL_OPEN cek input value=kode / #btnCommentAttachment
-        # also check: is the kode still in a tab element?
+        # also check: is the kode still in a tab element? (v8.18: deep-scan rekursif)
         try:
-            tabs = driver.find_elements(By.CSS_SELECTOR, "div.module-tab, div.form-tab-title")
-            kode_in_tab = any(kode in (t.text or "") for t in tabs if t.is_displayed())
+            kode_in_tab = bool(driver.execute_script(JS_KODE_IN_TABS, kode))
         except:
             kode_in_tab = False
         if not kode_in_tab and not still_open:
@@ -952,15 +1324,16 @@ def close_detail_tab(driver, kode, timeout=10):
     return False  # 3x retry masih ada
 
 def recover_to_list(driver, kode):
-    """Cleanup buat recovery ke list view: tutup overlay + tab detail."""
+    """Cleanup buat recovery ke list view: tutup overlay + tab detail.
+    v8.18: klik btnToggleList via deep-scan REKURSIF — tombol ini hidup di
+    dalam iframe (bukti: error user lama 'no such element: btnToggleList'
+    di Draft IA, fix v7.4; struktur app sama)."""
     close_attachment_overlay(driver, timeout=3)
     close_detail_tab(driver, kode, timeout=3)
     # Klik btnToggleList buat pastikan di list view
     try:
         switch_top(driver)
-        btn = driver.find_element(By.CSS_SELECTOR, "button[name='btnToggleList']")
-        if btn:
-            smart_click(driver, btn)
+        if driver.execute_script(JS_CLICK_TOGGLE_LIST_DEEP):
             time.sleep(1)
     except: pass
 
@@ -1286,10 +1659,18 @@ def extract_tanggal_value(driver, timeout=5):
     while time.time() < end:
         switch_top(driver)
         try:
+            # v8.18: scan REKURSIF — transDate bisa hidup di dalam iframe.
             val = driver.execute_script("""
-                var inp = document.querySelector("input[name='transDate']");
-                if (inp && inp.value) return inp.value;
-                return null;
+                function scan(doc){
+                  var inp = doc.querySelector("input[name='transDate']");
+                  if (inp && inp.value) return inp.value;
+                  var fr = doc.querySelectorAll('iframe, frame');
+                  for (var i=0;i<fr.length;i++){
+                    try{ var d=fr[i].contentDocument; if(d){ var r=scan(d); if(r) return r; } }catch(e){}
+                  }
+                  return null;
+                }
+                return scan(document);
             """)
             if val:
                 return val
@@ -1466,14 +1847,11 @@ def process_one_kode(driver, kode, fr, seq, total):
         while time.time() < end:
             try:
                 switch_top(driver)
-                inps = driver.find_elements(By.CSS_SELECTOR, "input[name='keyword']")
-                for inp in inps:
-                    try:
-                        if inp.is_displayed():
-                            list_ready = True
-                            break
-                    except: continue
-                if list_ready: break
+                # v8.18: cek REKURSIF — input keyword list bisa hidup di
+                # dalam iframe bertingkat (setup nested-iframe Accurate).
+                if driver.execute_script(JS_LIST_READY):
+                    list_ready = True
+                    break
             except: pass
             time.sleep(0.5)
         if list_ready:
@@ -1518,7 +1896,12 @@ def main():
     fr = find_list_frame(driver, timeout=12)
     if not fr:
         say_step("Frame list", "FAIL")
+        # v8.18: dump diagnostik SEMUA tab — jangan cuma "FAIL" tanpa konteks
+        # (log user lama: FAIL 13 detik tanpa tahu Chrome ada di halaman apa).
+        dump_tabs_diagnostic(driver)
         say("     → Pastikan halaman LIST Pemindahan Barang terbuka & login aktif.")
+        say("     → Baris [DIAG] di atas menunjukkan tiap tab yang terbuka dan")
+        say("       apakah grid LIST-nya terdeteksi (keyword/slick-viewport).")
         sys.exit(1)
     say_step("Frame list", "OK")
 
@@ -1532,11 +1915,11 @@ def main():
         closed = close_all_detail_tabs(driver, max_close=10)
         say(f"  [cleanup] closed {closed} leftover detail tab(s)")
         # Step 3: click btnToggleList utk ensure list view active
+        # (v8.18: deep-scan rekursif — tombol hidup di dalam iframe outer;
+        #  dulu find_element top-doc saja → diam-diam gagal.)
         try:
             switch_top(driver)
-            btn = driver.find_element(By.CSS_SELECTOR, "button[name='btnToggleList']")
-            if btn:
-                smart_click(driver, btn)
+            if driver.execute_script(JS_CLICK_TOGGLE_LIST_DEEP):
                 time.sleep(1)
         except: pass
         say_step("Cleanup state", "OK")
@@ -1568,7 +1951,7 @@ def main():
         if ok:
             summary.append(f"  • {kode} → {result}")
         else:
-            summary.append(f"  • {kode} → FAIL")
+            summary.append(f"  • {kode} → FAIL ({result})")
     summary.append(f"Folder  : {DOWNLOAD_DIR}")
     say_summary_box(summary)
 
@@ -1576,13 +1959,26 @@ def main():
     failed_kodes = [kode for kode, ok, result in results if not ok]
     say_marker(f"SJ_RESULT_OK: {', '.join(ok_kodes)}")
     say_marker(f"SJ_RESULT_FAIL: {', '.join(failed_kodes)}")
+    # v8.18: exit code JUJUR — ada kode gagal → exit 1. UI (IA_UI_MODE)
+    # tetap jalan normal (parse marker, bukan return code), tapi standalone
+    # / bat / CI tahu proses ini gagal dari exit code.
+    return 1 if failed_kodes else 0
 
 if __name__ == "__main__":
+    # v8.18: exit code JUJUR sampai ke OS —
+    #   0 = semua kode sukses, 1 = ada kode gagal / frame list tidak ketemu /
+    #       error fatal. SystemExit (sys.exit di main/connect_chrome) ditangkap
+    #       agar pause 'Tekan Enter' standalone tetap jalan, lalu diteruskan.
+    _exit_code = 0
     try:
-        main()
+        _exit_code = main()
+    except SystemExit as e:
+        _exit_code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     except Exception as e:
         say(f"  [FATAL] {type(e).__name__}: {e}")
         traceback.print_exc()
         say("     → Simpan/copy pesan error ini bila perlu dilaporkan.")
+        _exit_code = 1
     if not os.environ.get("SJ_GIS_KODES") and not os.environ.get("IA_UI_MODE"):
         input("\nTekan Enter untuk keluar...")
+    sys.exit(_exit_code)

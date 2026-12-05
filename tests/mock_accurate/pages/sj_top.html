@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Accurate Online — Pemindahan Barang (MOCK SJ)</title>
+<!--
+  sj_top.html — MOCK top document shell Accurate Online untuk modul
+  PEMINDAHAN BARANG (Download SJ GIS — download_sj_gis.py v8.18 E2E).
+
+  Meniru struktur DOM yang dipakai download_sj_gis.py:
+    - input#txNomor[name=nomor] value=kode  (JS_DETAIL_OPEN: input value==kode)
+    - input[name=transDate]                 (extract_tanggal_value)
+    - i#btnCommentAttachment                (JS_FIND_BTN_COMMENT — deep-scan)
+    - ul.drop-left > a "Dokumen (1) *"      (JS_FIND_NEW_DROPDOWN_A — item
+                                              dropdown WAJIB mengandung '*')
+    - div[id^='accurate__company__attachment']  (wait_attachment_panel +
+                                              JS_FIND_DOWNLOAD_ICON)
+    - i.icon-download-2 di dalam <a>        (click_download_icon → /save)
+    - div.window-overlay > button.btn-close (JS_CLOSE_OVERLAY_DEEP)
+    - a[title="Info lainnya"]               (JS_CLICK_INFO_TAB)
+    - label 'Cabang' + nextElementSibling   (JS_READ_CABANG — exact match)
+    - .form-tab-title + i.icon-cancel-2     (JS_MARK_CLOSE / JS_CLICK_FIRST_TAB_CLOSE)
+
+  Faithful ke SPA Accurate (pola app_top.html):
+    - Mode LIST: hanya #listHost (iframe level-1 = sj_outer.html) di DOM.
+    - Mode DETAIL: iframe list DI-REMOVE; form + tab strip di-inject.
+    - Attachment overlay = APP-LEVEL (id 'accurate__company__attachment'),
+      seperti shell Accurate yang overlay-nya global.
+
+  Struktur NESTED: top > sj_outer.html (level-1, btnToggleList) >
+  sj_list.html (level-2, keyword + grid slick) — inilah setup yang membuat
+  find_list_frame LAMA (scan level-1 saja) gagal "Frame list FAIL"
+  (log user 21:54:18) dan yang harus lolos oleh deep-scan v8.18.
+
+  Flow: click row (sj_list) → window.top.openDetail(kode) → showDetail
+        → btnCommentAttachment → dropdown → panel attachment → UNDUH
+        (fetch /save?name=Dokumen SJ <kode>.pdf) → tutup overlay → Info
+        lainnya (Cabang) → tutup tab → closeDetail (iframe list dikembalikan).
+-->
+<style>
+  * { box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+  body { margin:0; background:#eef1f5; color:#333; }
+  .topbar { background:#2c3e50; color:#fff; padding:8px 16px; font-size:14px; }
+  .topbar b { color:#f0ad4e; }
+  .module-tabs { background:#fff; border-bottom:1px solid #d5dce4; padding:4px 12px 0; }
+  .module-tab { display:inline-block; padding:8px 18px; font-size:13px;
+    border:1px solid #d5dce4; border-bottom:none; background:#f7f9fb;
+    border-radius:4px 4px 0 0; }
+  .module-tab.active { background:#fff; font-weight:600; border-top:2px solid #3498db; }
+  /* ---- detail tab strip (form-tab-title = pola recorder Accurate) ---- */
+  .form-tabs { padding:6px 12px 0; background:#fff;
+    border-bottom:1px solid #d5dce4; }
+  .form-tab-title { display:inline-flex; align-items:center; gap:6px;
+    padding:6px 12px; font-size:12.5px; border:1px solid #d5dce4;
+    border-bottom:none; border-radius:4px 4px 0 0; background:#fff; }
+  .form-tab-title.active { font-weight:600; border-top:2px solid #27ae60; }
+  .form-tab-title button.close-tab { border:none; background:none; cursor:pointer;
+    padding:0; display:inline-flex; }
+  i.icon-cancel-2 { display:inline-block; width:12px; height:12px;
+    background:#c0392b; position:relative; cursor:pointer; }
+  i.icon-cancel-2:before, i.icon-cancel-2:after { content:''; position:absolute;
+    left:5px; top:1px; width:2px; height:10px; background:#fff; }
+  i.icon-cancel-2:before { transform:rotate(45deg); }
+  i.icon-cancel-2:after  { transform:rotate(-45deg); }
+  /* ---- detail form ---- */
+  .transaction-form { background:#fff; border:1px solid #d5dce4;
+    padding:14px 18px; margin: 0 12px; }
+  .form-horizontal .form-group { margin-bottom:10px; }
+  .form-horizontal label { display:inline-block; width:130px; font-size:12px;
+    color:#667; vertical-align:top; }
+  .form-horizontal input[type=text] { width:320px; padding:5px 7px;
+    border:1px solid #c9d3dd; font-size:12.5px; }
+  .indent-1.required { display:inline-block; padding:5px 0; font-size:12.5px; }
+  .left-tabs { padding:6px 0 10px; border-bottom:1px solid #e3e8ee;
+    margin-bottom:10px; }
+  a.left-tab { display:inline-block; padding:5px 10px; font-size:12.5px;
+    border:1px solid #c9d3dd; border-radius:3px; background:#fafbfc;
+    cursor:pointer; text-decoration:none; color:#2c3e50; }
+  a.left-tab:hover { background:#eef3f8; }
+  /* ---- toolbar Komentar/Dokumen + dropdown drop-left ---- */
+  .detail-toolbar { padding:8px 0; border-bottom:1px solid #e3e8ee; }
+  .tile { display:inline-block; position:relative; }
+  .tile .tile-content.icon { display:inline-flex; align-items:center; gap:6px;
+    padding:6px 10px; border:1px solid #c9d3dd; background:#fafbfc;
+    cursor:pointer; border-radius:3px; font-size:12.5px; }
+  i#btnCommentAttachment { display:inline-block; width:20px; height:20px;
+    background:#8e44ad; }
+  ul.drop-left { display:none; position:absolute; z-index:60; margin:2px 0 0 0;
+    list-style:none; padding:4px 0; background:#fff; border:1px solid #c9d3dd;
+    min-width:200px; box-shadow:0 4px 10px rgba(0,0,0,.12); }
+  ul.drop-left.open { display:block; }
+  ul.drop-left li a { display:block; padding:7px 14px; font-size:12.5px;
+    color:#2c3e50; text-decoration:none; cursor:pointer; }
+  ul.drop-left li a:hover { background:#f4eef8; }
+  /* ---- attachment overlay (pola recorder: metro window-overlay + window) ---- */
+  .metro.window-overlay { display:none; position:fixed; inset:0; z-index:999;
+    background:rgba(20,30,40,.55); }
+  .metro.window-overlay.open { display:block; }
+  .attachment-window { position:absolute; top:16%; left:50%;
+    transform:translateX(-50%); width:520px; background:#fff;
+    border-radius:4px; box-shadow:0 10px 40px rgba(0,0,0,.3); }
+  .attachment-window .caption { display:flex; align-items:center;
+    justify-content:space-between; padding:10px 14px; font-size:13px;
+    font-weight:600; border-bottom:1px solid #e3e8ee; }
+  .attachment-window .att-body { padding:16px 14px; }
+  .attachment-window .att-body a { display:inline-flex; align-items:center;
+    gap:8px; padding:7px 12px; border:1px solid #c9d3dd; border-radius:3px;
+    font-size:12.5px; text-decoration:none; color:#2c3e50; cursor:pointer; }
+  .attachment-window .att-body a:hover { background:#eef3f8; }
+  i.icon-download-2 { display:inline-block; width:16px; height:16px;
+    background:#27ae60; }
+  button.btn-close { border:none; background:#c0392b; color:#fff;
+    border-radius:3px; cursor:pointer; padding:4px 10px; font-size:12px; }
+  /* ---- list host ---- */
+  #listHost iframe { width:100%; height:520px; border:1px solid #d5dce4;
+    background:#fff; }
+  .hint { font-size:11px; color:#8a97a3; margin-top:6px; }
+</style>
+</head>
+<body>
+<div class="topbar">Accurate Online <b>(MOCK — E2E SJ GIS)</b> &nbsp;|&nbsp; Pemindahan Barang</div>
+<div class="module-tabs">
+  <span class="module-tab">Dashboard</span>
+  <span class="module-tab">Persediaan</span>
+  <span class="module-tab active">Pemindahan Barang</span>
+</div>
+
+<!-- ============ LIST VIEW (iframe LEVEL-1; grid ada di LEVEL-2) ============ -->
+<div id="listHost"></div>
+<div class="hint">MOCK SJ: klik baris di list membuka detail; tombol Dokumen →
+  menu "Dokumen (1) *" → panel attachment → ikon download menulis file via /save.</div>
+
+<!-- ============ TEMPLATES (di-inject hanya saat detail terbuka) ============ -->
+<template id="tplDetailTabs">
+  <div class="form-tab-title active" id="detailTab">
+    <span id="tabLabel">IT.00000</span>
+    <button class="close-tab" type="button" title="Tutup tab">
+      <i class="icon-cancel-2"></i>
+    </button>
+  </div>
+</template>
+
+<template id="tplDetail">
+  <div class="transaction-form" id="detailForm">
+    <div class="left-tabs">
+      <a class="left-tab" title="Info lainnya" id="infoTab">Info lainnya</a>
+    </div>
+    <div class="form-horizontal">
+      <div class="form-group">
+        <label>Nomor</label>
+        <input type="text" id="txNomor" name="nomor" value="" readonly>
+      </div>
+      <div class="form-group">
+        <label>Tanggal</label>
+        <input type="text" id="txTanggal" name="transDate" value="06/12/2026" readonly>
+      </div>
+      <!-- Panel Info lainnya — hidden sampai tab 'Info lainnya' diklik.
+           Struktur label+nextElementSibling PERSIS pola JS_READ_CABANG:
+           label text EXACT 'Cabang' → sibling <span> berisi value. -->
+      <div class="form-group" id="infoPanel" style="display:none">
+        <label>Cabang</label><span class="indent-1 required">Gudang Utama</span>
+      </div>
+    </div>
+
+    <!-- toolbar Dokumen: i#btnCommentAttachment + ul.drop-left (pola recorder) -->
+    <div class="detail-toolbar">
+      <div class="tile">
+        <div class="tile-content icon" id="btnCommentWrap" title="Komentar / Dokumen">
+          <i id="btnCommentAttachment"></i> Dokumen
+        </div>
+        <ul class="drop-left" id="docMenu">
+          <li><a href="#" class="doc-item">Dokumen (1) *</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- ============ ATTACHMENT OVERLAY (app-level, pola recorder) ============ -->
+<!-- id diawali 'accurate__company__attachment' — persis selector
+     wait_attachment_panel + JS_FIND_DOWNLOAD_ICON. -->
+<div class="metro window-overlay" id="accurate__company__attachment">
+  <div class="window attachment-window" role="dialog" aria-label="Dokumen">
+    <div class="caption">
+      <span>Dokumen — <span id="attKode">-</span></span>
+      <button class="btn-close" type="button" title="Tutup">Tutup</button>
+    </div>
+    <div class="att-body">
+      <a href="#" id="attDownload" title="Unduh dokumen">
+        <i class="icon-download-2"></i> dokumen-surat-jalan.pdf (1 file)
+      </a>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ====== state ======
+  var currentKode = null;
+  var listHost = document.getElementById('listHost');
+  var attOverlay = document.getElementById('accurate__company__attachment');
+
+  // Tanggal transaksi per kode (menjadi bagian nama file hasil rename:
+  // {kode}_{tanggal}_{cabang}.pdf — di-assert di run_e2e.py).
+  var TANGGAL = {
+    'IT.2026.12.00374': '06/12/2026',
+    'IT.2026.12.00266': '05/12/2026'
+  };
+
+  var DETAIL_TPL = document.getElementById('tplDetail');
+  var DETAIL_TAB_TPL = document.getElementById('tplDetailTabs');
+  var detailRoot = null;
+
+  // ====== SPA navigation: list <-> detail ======
+  function showDetail(kode){
+    currentKode = kode;
+    // inject tab strip
+    var tabs = document.createElement('div');
+    tabs.className = 'form-tabs';
+    tabs.id = 'formTabs';
+    tabs.innerHTML = DETAIL_TAB_TPL.innerHTML;
+    // inject detail form
+    detailRoot = document.createElement('div');
+    detailRoot.id = 'detailRoot';
+    detailRoot.innerHTML = DETAIL_TPL.innerHTML;
+    document.body.insertBefore(tabs, listHost);
+    document.body.insertBefore(detailRoot, listHost);
+
+    detailRoot.querySelector('#txNomor').value = kode;
+    detailRoot.querySelector('#txTanggal').value = TANGGAL[kode] || '06/12/2026';
+    tabs.querySelector('#tabLabel').textContent = kode;
+    document.getElementById('attKode').textContent = kode;
+
+    // SPA: view list diganti detail — iframe DI-REMOVE dari DOM
+    listHost.style.display = 'none';
+    var old = listHost.querySelector('iframe');
+    if (old) old.remove();
+
+    wireDetail(detailRoot, tabs);
+  }
+
+  function wireDetail(root, tabs){
+    // close-tab → closeDetail (klik pada i.icon-cancel-2 bubble ke button)
+    tabs.querySelector('.close-tab').addEventListener('click', function(ev){
+      ev.preventDefault();
+      setTimeout(closeDetail, 50);
+    });
+    // tab Info lainnya → tampilkan panel Cabang
+    root.querySelector('#infoTab').addEventListener('click', function(ev){
+      ev.preventDefault();
+      root.querySelector('#infoPanel').style.display = 'block';
+    });
+    // btnCommentAttachment (klik pada i bubble ke wrapper) → buka dropdown
+    root.querySelector('#btnCommentWrap').addEventListener('click', function(ev){
+      ev.stopPropagation();
+      root.querySelector('#docMenu').classList.add('open');
+    });
+    // item dropdown "Dokumen (1) *" → buka panel attachment
+    root.querySelector('.doc-item').addEventListener('click', function(ev){
+      ev.preventDefault();
+      root.querySelector('#docMenu').classList.remove('open');
+      attOverlay.classList.add('open');
+    });
+  }
+
+  function closeDetail(){
+    currentKode = null;
+    if (detailRoot){ detailRoot.remove(); detailRoot = null; }
+    var tabs = document.getElementById('formTabs');
+    if (tabs) tabs.remove();
+    attOverlay.classList.remove('open');
+    // SPA balik ke list — iframe BARU dibuat (DOM baru, grid baru).
+    listHost.style.display = 'block';
+    if (!listHost.querySelector('iframe')){
+      var f = document.createElement('iframe');
+      f.id = 'outerFrame';
+      f.src = '/sj_outer.html' + window.location.search;
+      listHost.appendChild(f);
+    }
+  }
+
+  // dipanggil dari sj_list (level-2) via window.top.openDetail.
+  window.openDetail = function(kode){
+    setTimeout(function(){ showDetail(kode); }, 50);
+  };
+
+  // ====== attachment overlay: download + close ======
+  document.getElementById('attDownload').addEventListener('click', function(ev){
+    ev.preventDefault();
+    var kode = currentKode || 'NA';
+    var fname = 'Dokumen SJ ' + kode + '.pdf';
+    fetch('/save?name=' + encodeURIComponent(fname))
+      .then(function(r){ return r.json(); })
+      .then(function(){ setTimeout(function(){ attOverlay.classList.remove('open'); }, 30); })
+      .catch(function(){ setTimeout(function(){ attOverlay.classList.remove('open'); }, 30); });
+  });
+  document.querySelector('#accurate__company__attachment .btn-close')
+    .addEventListener('click', function(){
+      attOverlay.classList.remove('open');
+    });
+
+  // start: pastikan state list (detail tertutup, iframe hidup)
+  closeDetail();
+</script>
+</body>
+</html>

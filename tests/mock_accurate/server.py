@@ -1,8 +1,9 @@
 """
-server.py — MOCK Accurate Online (untuk E2E test unduh_xls_loop.py).
+server.py — MOCK Accurate Online (untuk E2E test unduh_xls_loop.py +
+download_sj_gis.py).
 
-Mereplikasi struktur DOM Accurate Online yang RELEVAN untuk unduh_xls_loop.py,
-berdasarkan bukti di repo ini sendiri:
+Mereplikasi struktur DOM Accurate Online yang RELEVAN, berdasarkan bukti
+di repo ini sendiri:
   - Top document (app_top.html): shell SPA — tab detail (.form-tab-title +
     i.icon-cancel-2), form detail (input nomor, textarea keterangan),
     #btnPrint (icon), .dropdown-menu dengan <a data-bind="click: click">#
@@ -15,11 +16,26 @@ berdasarkan bukti di repo ini sendiri:
     <button name="btnRefresh"> + grid SlickGrid-like (.slick-viewport,
     .slick-row, .slick-cell, .slick-header-column, virtual scroll).
 
-Endpont /save?name=... menulis file .xls ke folder download (default
-~/Downloads) — mensimulasikan selesainya download Chrome.
+Halaman modul PEMINDAHAN BARANG (E2E Download SJ GIS v8.18):
+  - sj_top.html   : top shell Pemindahan Barang — detail form (nomor,
+                    transDate), i#btnCommentAttachment, ul.drop-left
+                    "Dokumen (1) *", overlay attachment
+                    #accurate__company__attachment (btn-close +
+                    i.icon-download-2), tab Info lainnya (label Cabang).
+  - sj_outer.html : iframe LEVEL-1 — button[name=btnToggleList].
+  - sj_list.html  : iframe LEVEL-2 — input[name=keyword] + button.btn-search
+                    + grid slick baris SJ. Struktur NESTED top>outer>list
+                    inilah yang membuat find_list_frame LAMA gagal
+                    "Frame list FAIL" (log user 21:54:18).
+  - sj_wrong.html : halaman Dashboard TANPA grid/keyword (fail path —
+                    honest exit code + dump diagnostik [DIAG]).
+
+Endpont /save?name=... menulis file ke folder download (default
+~/Downloads) — mensimulasikan selesainya download Chrome. Ekstensi .xls
+untuk Draft IA dan .pdf untuk SJ GIS.
 
 Jalankan: python tests/mock_accurate/server.py [port]
-Default port 8765. MOCK_DL_DIR env utk override folder tujuan file .xls.
+Default port 8765. MOCK_DL_DIR env utk override folder tujuan file.
 """
 import os
 import sys
@@ -55,13 +71,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/save":
             qs = urllib.parse.parse_qs(parsed.query)
             name = (qs.get("name") or ["file.xls"])[0]
-            # Sanitasi: basename + wajib .xls — jangan pernah tulis di luar dir.
+            # Sanitasi: basename + wajib ekstensi yang dikenal — jangan pernah
+            # tulis di luar dir. .xls (Draft IA) / .pdf (SJ GIS — DL_EXTS
+            # download_sj_gis.py menerima .pdf).
             name = os.path.basename(name)
-            if not name.lower().endswith(".xls"):
+            if not name.lower().endswith((".xls", ".pdf")):
                 name += ".xls"
             os.makedirs(MOCK_DL_DIR, exist_ok=True)
-            content = ("MOCK-ACCURATE-XLS\n"
-                       "Penyesuaian Persediaan (mock export)\n"
+            content = ("MOCK-ACCURATE-DOC\n"
+                       "mock export (Penyesuaian Persediaan / Surat Jalan)\n"
                        "generated: %s\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode()
             content += b"x" * 2048  # ~2KB — size-stable utk wait_new_download
             with open(os.path.join(MOCK_DL_DIR, name), "wb") as f:
@@ -74,6 +92,11 @@ class Handler(BaseHTTPRequestHandler):
             "/frame_outer.html": "frame_outer.html",
             "/frame_list.html": "frame_list.html",
             "/decoy.html": "decoy.html",
+            # modul Pemindahan Barang (E2E Download SJ GIS v8.18)
+            "/sj_top.html": "sj_top.html",
+            "/sj_outer.html": "sj_outer.html",
+            "/sj_list.html": "sj_list.html",
+            "/sj_wrong.html": "sj_wrong.html",
         }.get(route)
         if not fname:
             self._send(404, "not found", "text/plain")

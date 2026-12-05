@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>MOCK SJ — outer frame (level 1)</title>
+<!--
+  sj_outer.html — iframe LEVEL-1 di dalam sj_top.html (modul Pemindahan
+  Barang — Download SJ GIS E2E).
+
+  PENTING: struktur ini sengaja NESTED (top > outer > list) — mereplikasi
+  struktur Accurate yang membuat find_list_frame LAMA download_sj_gis.py
+  (scan iframe level-1 + tab aktif saja) gagal "Frame list FAIL"
+  (log user 21:54:18). Grid + input keyword hidup di LEVEL-2.
+
+  btnToggleList ada DI SINI (bukan di top document) — sesuai bukti
+  accurate_bot.py / fix v7.4 unduh_xls_loop.py: tombol ini hidup di iframe
+  outer, jadi harus ditemukan lewat deep-scan rekursif
+  (JS_CLICK_TOGGLE_LIST_DEEP di v8.18 download_sj_gis.py).
+-->
+<style>
+  body { margin:0; font-family:'Segoe UI', Arial, sans-serif; background:#fff; }
+  .list-toolbar { display:flex; align-items:center; gap:10px; padding:8px 12px;
+    border-bottom:1px solid #d5dce4; background:#f7f9fb; }
+  button { font-size:12.5px; padding:6px 12px; border:1px solid #c9d3dd;
+    background:#fafbfc; border-radius:3px; cursor:pointer; }
+  button:hover { background:#eef3f8; }
+  .icn-arrow-left-right { display:inline-block; width:12px; height:12px;
+    background:#2980b9; margin-right:6px; vertical-align:-1px; }
+  #listWrap iframe { width:100%; height:460px; border:none; }
+  #listWrap.hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="list-toolbar">
+  <button name="btnAdd" data-bind="click: addNew">+ Baru</button>
+  <button name="btnToggleList" data-bind="click: toggleList">
+    <i class="icn-arrow-left-right"></i>Toggle List
+  </button>
+  <span style="font-size:12px;color:#8a97a3">MOCK SJ outer frame — grid ada di
+    iframe level-2 di bawah ini (struktur nested, seperti Accurate)</span>
+</div>
+<div id="listWrap">
+  <iframe id="listFrame" src="/sj_list.html"></iframe>
+</div>
+<script>
+  // Propagasikan query string dari parent ke frame list.
+  document.getElementById('listFrame').src =
+    '/sj_list.html' + window.location.search;
+  // SEMANTIK v8.18: tombol ini dipakai script untuk PULIH/ensure list view
+  // (recover_to_list + cleanup state). Mock memakai "ensure visible"
+  // (bukan toggle murni) supaya klik cleanup saat mode list aktif tidak
+  // justru menyembunyikan list — perilaku real Accurate juga balik ke list.
+  document.querySelector('button[name="btnToggleList"]').addEventListener('click', function(){
+    var w = document.getElementById('listWrap');
+    w.classList.remove('hidden');
+  });
+</script>
+</body>
+</html>
