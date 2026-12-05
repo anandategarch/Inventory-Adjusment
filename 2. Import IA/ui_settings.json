@@ -1,3 +1,7 @@
 {
-  "dl_branches": "PWKTAM, SBRTUP, BKSSUD,BKSALT"
+  "dl_branches": "PWKTAM, SBRTUP, BKSSUD,BKSALT",
+  "sj_kodes": "",
+  "sj_debug_port": 9222,
+  "sj_doc_induk": "",
+  "sj_doc_src": ""
 }

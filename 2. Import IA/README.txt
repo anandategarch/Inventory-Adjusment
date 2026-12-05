@@ -1,4 +1,4 @@
-IMPORT IA (v4.5)
+IMPORT IA
 ================
 Isi folder aplikasi (3 file):
 - ui_app.py          : titik masuk + tampilan (UI)
@@ -20,7 +20,7 @@ Mode:
 - Simpan Draft   : simpan sebagai draf
 - Hanya Import   : isi + import saja, transaksi dibiarkan terbuka; batch berhenti 1 file
 
-Pengaman data (v4.5):
+Pengaman data:
 - Form dipastikan bersih/baru sebelum tiap file (klik Buat Baru bila perlu)
 - Tanggal diverifikasi terbaca sesuai pilihan UI
 - Akun diverifikasi SAMA dengan COA target (jika beda, file digagalkan)

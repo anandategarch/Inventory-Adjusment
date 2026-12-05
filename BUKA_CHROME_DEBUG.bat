@@ -3,11 +3,10 @@ setlocal EnableExtensions
 title Buka Chrome Debug - Inventory Adjusment Tools
 chcp 65001 >nul
 REM ============================================================
-REM  BUKA CHROME DEBUG v2 - SEKALI KLIK (STANDALONE, TANPA APLIKASI)
-REM  Tidak butuh chrome_debug.ps1, tidak butuh Python, tidak butuh
-REM  PowerShell script-file (aman dari blokir execution policy kantor).
-REM  Flow: cek debug hidup -> cari chrome.exe -> bersihkan instance
-REM  lama -> pilih port bebas 9222-9225 -> launch -> cek 30 detik.
+REM  BUKA CHROME DEBUG - SEKALI KLIK (STANDALONE, TANPA APLIKASI)
+REM  Tidak butuh Python. Flow: cek debug hidup -> cari chrome.exe ->
+REM  bersihkan instance lama -> pilih port bebas 9222-9225 ->
+REM  launch -> cek 30 detik.
 REM ============================================================
 
 set "CHROME="
@@ -18,7 +17,7 @@ where curl >nul 2>&1 || set "CURL_OK=0"
 
 echo.
 echo ============================================================
-echo    BUKA CHROME DEBUG - Inventory Adjusment Tools (v2)
+echo    BUKA CHROME DEBUG - Inventory Adjusment Tools
 echo    Sekali klik - tanpa buka aplikasi MULAI.bat
 echo ============================================================
 echo.
@@ -63,7 +62,7 @@ if not defined PORT (
     echo [INFO] Port debug terpilih: %PORT%
 )
 
-REM ---------- 5) Launch Chrome (flags sama dengan UI v5.5) ----------
+REM ---------- 5) Launch Chrome (anti-throttle flags) ----------
 echo [INFO] Membuka Chrome... menunggu DevTools siap (maks 30 detik).
 start "" "%CHROME%" --remote-debugging-port=%PORT% --user-data-dir=C:\ChromeDebugProfile --no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding "https://accurate.id"
 

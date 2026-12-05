@@ -1,44 +1,15 @@
 """
-accurate_bot.py — logika otomasi Accurate Online (v4.12, pasangan ui_app.py v5.6).
-Flow terbukti: isi tanggal -> info -> upload -> konfirmasi -> simpan.
-Verifikasi ketat: tanggal, akun (harus sama target), cabang (reset + sama target).
-Pop-up: panduan upload diabaikan; hasil/error/stok diproses; LANJUTKAN otomatis.
-v4.12: FIX KRITIS 'Gagal upload: module selenium.webdriver.support has no
-  attribute expected_conditions' — proxy EC (v4.10) meresolve
-  expected_conditions via getattr(package) padahal itu SUBMODULE; di Selenium
-  asli getattr gagal kalau submodule belum pernah di-import. EC sekarang
-  di-import sebagai submodule langsung. TERBUKTI dengan Selenium asli
-  4.52 + Chromium asli (attach port 9222) — pola wait upload jalan lagi.
-v4.7: database COA & Keterangan dibaca otomatis dari folder aplikasi.
-v4.8: branchSet verify pakai contains match (Accurate branch list ada kode prefix).
-v4.11: MULTI-PORT — DEBUG_PORT dibaca dari env IA_DEBUG_PORT (default 9222).
-  UI v5.5 menyinkronkan port aktual (auto-switch kalau 9222 dipakai proses
-  lain) via bot.DEBUG_PORT + env; semua fungsi chrome di file ini membaca
-  DEBUG_PORT global saat CALL TIME, jadi perubahan port dari UI langsung
-  efektif tanpa reload.
-v4.10: FAST STARTUP — import selenium sekarang LAZY (proxy _LazySelenium).
-  Fix "MULAI.bat lama banget / UI tak muncul-muncul": selenium di-import di
-  level atas file ini → ui_app.py (yang meng-import accurate_bot saat start)
-  ikut lambat — import selenium itu BERAT (2-10 detik cold start di Windows:
-  ribuan file .py discan Windows Defender, apalagi baru setelah git pull).
-  Sekarang: import accurate_bot < 0.5 detik → jendela UI langsung muncul;
-  selenium baru di-load saat fungsi otomasi pertama kali dipakai (klik Mulai).
-  Semua pemakaian lama (By.CSS_SELECTOR, WebDriverWait(driver, 10),
-  EC.presence_of_element_located) tetap bekerja TANPA perubahan.
-v4.9: HONEST Chrome check + launch ROBUST — fix 'cannot connect to chrome at
-  127.0.0.1:9222 / chrome not reachable' yang tetap muncul meski Chrome dibuka:
-  - is_port_open() sekarang cek DevTools ASLI /json/version (socket TCP mentah
-    bisa lolos palsu: proses lain di 9222 / Chrome zombie → chromedriver gagal
-    beberapa saat kemudian).
-  - launch_chrome_silent(): kalau DevTools sudah hidup → TIDAK relaunch (session
-    login aman); tutup dulu instance Chrome debug lama (instance dengan profil
-    yang sama TANPA port membuat perintah launch baru hanya diteruskan ke
-    instance lama lalu exit — port tidak pernah aktif); poll /json/version
-    maks 20s — return True hanya kalau Chrome betul-betul menjawab.
-  - Profil debug DIUNIFIKASI ke C:\\ChromeDebugProfile (v4.8 dan sebelumnya
-    %TEMP%\\ChromeDebug_Accurate — DUA profil berebut port 9222 dengan tab
-    Download SJ GIS; hanya satu yang bind, koneksi bisa nyasar/mati).
-    Sekarang SATU profil: login Accurate cukup sekali untuk semua tab/tools.
+accurate_bot.py — Logika otomasi Import IA ke Accurate Online (pasangan
+ui_app.py v6.0).
+
+Flow per file: isi tanggal -> info -> upload -> konfirmasi -> simpan.
+Verifikasi ketat: tanggal, akun (harus sama target), cabang (reset + sama
+target). Pop-up: panduan upload diabaikan; hasil/error/stok diproses;
+LANJUTKAN otomatis.
+
+Import selenium dilakukan LAZY (proxy _LazySelenium) supaya startup UI cepat.
+DEBUG_PORT dibaca dari env IA_DEBUG_PORT (default 9222); semua fungsi chrome
+membaca DEBUG_PORT global saat call time.
 """
 import os
 import re
@@ -48,34 +19,10 @@ import time
 import random
 import urllib.request
 
-
 class _LazySelenium:
-    """Proxy import selenium SENGERJA — saat DIPAKAI, bukan saat module load.
-
-    Import selenium itu BERAT: di Windows cold start bisa 2-10 detik (ribuan
-    file .py di-scan Windows Defender, apalagi setelah git pull / update).
-    v4.9 dan sebelumnya: accurate_bot import selenium di level atas →
-    ui_app.py (yang meng-import accurate_bot saat startup) ikut lambat →
-    jendela UI lama muncul / terasa 'tak muncul-muncul' setelah MULAI.bat.
-
-    Dengan proxy ini:
-      - import accurate_bot jadi cepat (<0.5s) → UI langsung muncul.
-      - selenium baru di-load saat fungsi otomasi pertama kali dipanggil.
-    Semua pemakaian lama (By.CSS_SELECTOR, WebDriverWait(driver, 10),
-    EC.presence_of_element_located) tetap bekerja TANPA perubahan — proxy
-    meneruskan attribute access & pemanggilan ke object selenium asli.
-
-    v4.12 FIX KRITIS: expected_conditions adalah SUBMODULE, bukan attribute
-    package 'selenium.webdriver.support'. v4.10/v4.11 meresolve EC dengan
-    getattr(support, 'expected_conditions') → AttributeError di Selenium
-    ASLI ('module ... has no attribute expected_conditions') tepat saat
-    langkah upload file — persis error yang user laporkan. (Smoke test v4.10
-    pakai stub yang tanpa sengaja menyetel attribute itu, jadi lolos.)
-    Fix: attr_name sekarang OPSIONAL — tanpa attr_name, module_path di-import
-    LANGSUNG sebagai submodule (importlib.import_module mengembalikan
-    submodule-nya sendiri): EC = _LazySelenium(
-        'selenium.webdriver.support.expected_conditions').
-    """
+    """Proxy lazy-import modul selenium: di-import saat pertama kali dipakai
+    (startup UI jadi cepat). Attribute access & pemanggilan diteruskan ke
+    modul asli. `expected_conditions` di-import langsung sebagai submodule."""
     __slots__ = ("_mod", "_attr", "_real")
 
     def __init__(self, module_path, attr_name=None):
@@ -96,19 +43,15 @@ class _LazySelenium:
     def __call__(self, *args, **kwargs):
         return self._resolve()(*args, **kwargs)
 
-
 # Selenium LAZY (v4.10) — lihat docstring _LazySelenium di atas.
 # By/WebDriverWait/EC dipakai di banyak fungsi di file ini; proxy membuat
 # semuanya tetap kompatibel tanpa mengubah satu pun baris pemakaian.
-# v4.12: EC = SUBMODULE langsung (bukan getattr dari package support — itu
-# yang bikin 'Gagal upload: module selenium.webdriver.support has no
-# attribute expected_conditions' di Selenium asli).
 By = _LazySelenium("selenium.webdriver.common.by", "By")
 WebDriverWait = _LazySelenium("selenium.webdriver.support.ui", "WebDriverWait")
 EC = _LazySelenium("selenium.webdriver.support.expected_conditions")
 
 BOT_VERSION = "4.12"
-DEBUG_PORT = int(os.environ.get("IA_DEBUG_PORT", "9222"))  # v4.11: disinkronkan UI v5.5 (auto port-switch)
+DEBUG_PORT = int(os.environ.get("IA_DEBUG_PORT", "9222"))
 
 MODE_APPROVE = "APPROVE"
 MODE_DRAFT = "DRAFT"
@@ -130,10 +73,8 @@ FILE_KEYWORD_TO_MEMO_PREFIX = {
 
 ADJUSTMENT_MARKERS = ("ADJUSTMENT STOCK", "(DEVIASI)", "DEVIASI")
 
-
 def norm(s):
     return re.sub(r"\s+", " ", (s or "").strip().upper())
-
 
 def fmt_coa(v):
     if v is None:
@@ -142,10 +83,8 @@ def fmt_coa(v):
         return str(int(v))
     return str(v).strip()
 
-
 def _to_text(v):
     return "" if v is None else str(v).strip()
-
 
 def split_suffix(text):
     parts = (text or "").split("_")
@@ -153,10 +92,8 @@ def split_suffix(text):
         return "_".join(parts[:-2]), parts[-2], parts[-1]
     return text, None, None
 
-
 def human_pause(min_s=0.4, max_s=1.2):
     time.sleep(random.uniform(min_s, max_s))
-
 
 # ============================================================
 # CHROME (v4.9: HONEST check + ROBUST launch)
@@ -230,7 +167,6 @@ def launch_chrome_silent():
             return True
     return False
 
-
 # ============================================================
 # DATABASE (per file Excel)
 # ============================================================
@@ -240,7 +176,6 @@ def _enrich(coa, memo):
     return {"coa": coa, "memo": memo, "nm": norm(memo),
             "core": core, "core_nm": norm(core), "core_key": core_key,
             "cab": cab, "period": period}
-
 
 def load_database_map(db_path):
     try:
@@ -294,18 +229,15 @@ def load_database_map(db_path):
         raise ValueError("Database tidak memiliki baris COA + Keterangan yang terisi di sheet mana pun.")
     return result
 
-
 # ============================================================
 # DATABASE DARI FOLDER APLIKASI (fitur v4.7)
 # ============================================================
 DB_FOLDER_NAME = "Database COA&Keterangan"
 
-
 def get_db_folder():
     """Folder database berada di dalam folder aplikasi."""
     base = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base, DB_FOLDER_NAME)
-
 
 def load_database_folder(folder_path):
     """Scan folder database; gabungkan semua sheet berisi COA dari semua file Excel.
@@ -337,7 +269,6 @@ def load_database_folder(folder_path):
             total_rows += len(d["rows"])
     return db_map, {"files": sorted(set(files_used)), "total_rows": total_rows, "created": False}
 
-
 # ============================================================
 # PARSER + MATCHING
 # ============================================================
@@ -354,16 +285,13 @@ def parse_file_info(filename):
         branch = seg.strip() or None
     return keyword, branch, base
 
-
 def _rebuild(row, branch):
     if branch and row["period"]:
         return f"{row['core']}_{branch}_{row['period']}"
     return row["memo"]
 
-
 def _is_adjustment(row):
     return any(mk in row["memo"].upper() for mk in ADJUSTMENT_MARKERS)
-
 
 def match_file(db_map, base, keyword, branch):
     nb = norm(base)
@@ -396,7 +324,6 @@ def match_file(db_map, base, keyword, branch):
         return None, None, "baris cocok tidak ditemukan (mungkin baris adjustment/deviasi)"
     return None, None, f"kata kunci '{keyword}' tidak dikenal"
 
-
 def build_file_plan(db_map, files, skip_keywords=None):
     plan = []
     skip_set = skip_keywords if skip_keywords is not None else FILE_SKIP_KEYWORDS
@@ -425,7 +352,6 @@ def build_file_plan(db_map, files, skip_keywords=None):
                          "reason": how})
     return plan
 
-
 def collect_excel_files(root_folder):
     folders_with_files, total_files = [], 0
     for dirpath, dirnames, filenames in os.walk(root_folder):
@@ -437,7 +363,6 @@ def collect_excel_files(root_folder):
             folders_with_files.append({"path": dirpath, "name": "(Folder Utama)" if rel == "." else rel, "files": excel_files})
             total_files += len(excel_files)
     return folders_with_files, total_files
-
 
 # ============================================================
 # SELENIUM HELPERS
@@ -461,7 +386,6 @@ def find_and_switch_iframe(driver, selector, timeout=15):
     driver.switch_to.default_content()
     return False
 
-
 def set_transaction_date(driver, date_str):
     return driver.execute_script("""
         let inp = document.querySelector('input[name="transDate"]') ||
@@ -474,7 +398,6 @@ def set_transaction_date(driver, date_str):
         ['input','change','blur'].forEach(ev => inp.dispatchEvent(new Event(ev, {bubbles:true})));
         return inp.value || null;
     """, date_str)
-
 
 def smart_detect_accurate_tab(driver, total_timeout=25):
     FORM_SELECTORS = ('button[name="btnGetFrom"], input[name="adjustmentAccount"], '
@@ -547,7 +470,6 @@ def smart_detect_accurate_tab(driver, total_timeout=25):
                         "Solusi: Klik 'Buat Baru' di Penyesuaian Persediaan,\n"
                         "tunggu form terbuka, lalu klik tombol mode lagi.")}
 
-
 # ============================================================
 # FORM FILLING (verifikasi ketat)
 # ============================================================
@@ -566,7 +488,6 @@ def check_account_observable(driver):
         return {filled: false, msg: 'masih kosong'};
     """)
 
-
 def wait_account_filled(driver, timeout=6.0):
     end = time.time() + timeout
     while time.time() < end:
@@ -575,7 +496,6 @@ def wait_account_filled(driver, timeout=6.0):
             return res
         time.sleep(0.4)
     return check_account_observable(driver)
-
 
 def verify_form_observables(driver):
     return driver.execute_script("""
@@ -607,7 +527,6 @@ def verify_form_observables(driver):
         }
         return out;
     """)
-
 
 def fill_info_lainnya(driver, account_search, memo_text, branch_text, log):
     driver.execute_script("""
@@ -722,12 +641,8 @@ def fill_info_lainnya(driver, account_search, memo_text, branch_text, log):
     human_pause(0.5, 1.0)
     verify = verify_form_observables(driver)
     verify["accountMatch"] = account_match
-    # v4.8 fix: contains match — Accurate branch list has code prefix (e.g. "1187.SBRTUP")
-    # but file name branch_text doesn't (e.g. "SBRTUP"). Exact match fails.
-    # Use contains: norm("1187.sbrtup").find(norm("sbrtup")) != -1 → True
     verify["branchSet"] = bool(chosen) and (norm(chosen) == norm(branch_text) or norm(branch_text) in norm(chosen))
     return verify
-
 
 # ============================================================
 # IMPORT
@@ -758,7 +673,6 @@ def trigger_excel_import(driver, file_path):
     file_inp = WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.CSS_SELECTOR, 'input[type="file"]')))
     file_inp.send_keys(file_path)
     human_pause(2.0, 4.0)
-
 
 # ============================================================
 # POP-UP
@@ -826,7 +740,6 @@ def handle_popups(driver, strict=False):
         return out;
     """, bool(strict))
 
-
 def wait_import_result(driver, timeout=90, log=None):
     """Wait for the import confirmation popup. Timeout 90s (was 45s — import can
     be slow for large files / slow Accurate server). Detects busy-load overlay
@@ -873,7 +786,6 @@ def wait_import_result(driver, timeout=90, log=None):
             pass
     return None
 
-
 def handle_popups_flow(driver, wait_rounds=20, drain_rounds=8, delay=0.6, log=None):
     last = None
     first = None
@@ -911,7 +823,6 @@ def handle_popups_flow(driver, wait_rounds=20, drain_rounds=8, delay=0.6, log=No
             log(f"Pop-up terdeteksi -> klik: {', '.join(res['clicked'])}", kind)
         cur = res
     return merged, clicked
-
 
 # ============================================================
 # SIMPAN
@@ -951,7 +862,6 @@ def execute_save_draft(driver):
         for (let f of iframes) { try { if (f.contentDocument && processDoc(f.contentDocument)) return true; } catch(e) {} }
         return false;
     """)
-
 
 def execute_save_final(driver):
     # 2-STEP FLOW (recorder confirmed — same pattern as DFT print fix in
@@ -1079,7 +989,6 @@ def execute_save_final(driver):
         time.sleep(0.3)
     return False
 
-
 # ============================================================
 # PROSES 1 FILE (flow terbukti)
 # ============================================================
@@ -1174,25 +1083,9 @@ def process_single_file(driver, file_path, global_idx, total_files, item, date_s
     human_pause(2.0, 3.5)
     return True
 
-
 def recover_after_failure(driver, log):
-    """Recovery after a file fails: close detail tab + open new blank form.
-
-    Prevents cascade failure + data numpuk (stacking). Without this, the failed
-    file's imported data stays in the form → next file fills the SAME dirty form
-    → potential data mixing or Accurate rejection (cascade).
-
-    Flow (recorder confirmed — clicks #1772-#1774):
-      1. Click close-tab button (inside .form-tab-title.active) → close dirty form
-         Button: <button data-bind="...$parent.closeTab(data)"><i class="icon-cancel-2"></i></button>
-      2. Click btnToggleList → ensure list view visible (with btnAdd)
-         Button: <button name="btnToggleList" data-bind="click: toggleList">
-      3. Click btnAdd → open new blank form
-         Button: <button name="btnAdd" data-bind="...click: function(){addNew();}">
-
-    Uses clickSeq (PointerEvent + pointerover/pointerenter, 7 events) — proven
-    reliable for Accurate KO click handlers (same as DFT print + save fix).
-    """
+    """Recovery setelah file gagal: tutup tab detail kotor + buka form kosong
+    baru. Mencegah data file gagal menumpuk di form berikutnya."""
     log("[RECOVERY] Menutup tab + membuka form baru...")
 
     # Step 1: close the active detail tab
@@ -1241,7 +1134,7 @@ def recover_after_failure(driver, log):
     if closed:
         log("  ✓ Tab ditutup", "SUCCESS")
     else:
-        log("  ⚠ Tab tidak ditemukan (mungkin sudah tertutup)", "WARN")
+        log("  [WARNING] Tab tidak ditemukan (mungkin sudah tertutup)", "WARN")
     time.sleep(1.0)
 
     # Step 2: toggle to list view (ensure btnAdd visible)
@@ -1333,5 +1226,5 @@ def recover_after_failure(driver, log):
     if added:
         log("  ✓ Form baru dibuka", "SUCCESS")
     else:
-        log("  ⚠ btnAdd tidak ditemukan — form mungkin perlu dibuka manual", "WARN")
+        log("  [WARNING] btnAdd tidak ditemukan — form mungkin perlu dibuka manual", "WARN")
     time.sleep(2.0)  # wait for new form to render

@@ -6,7 +6,7 @@ Cara pakai:
   3. python DETEKSI_HALAMAN.py  (atau double-click JALANKAN_DETEKSI.bat)
   4. Masukkan kode (default IT.2026.09.19805), Enter, tunggu selesai.
 Aman: cuma BACA + KETIK + KLIK 1 baris. Tidak download/simpan/hapus.
-Kirim ke saya: (1) isi Command Prompt, (2) file deteksi_page*.html"""
+Output: (1) isi Command Prompt, (2) file deteksi_page*.html"""
 import sys, time, socket, traceback
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -193,7 +193,7 @@ def main():
         for x in (e or [])[:30]: print("  -", x)
     except: pass
     print("\n" + "="*70); print("DETEKSI SELESAI"); print("="*70)
-    print("Kirim ke saya: (1) isi Command Prompt ini, (2) file deteksi_page*.html")
+    print("Output: (1) isi Command Prompt ini, (2) file deteksi_page*.html")
 
 if __name__ == "__main__":
     try: main()

@@ -1,22 +1,10 @@
 """
-filter_pembuat_data.py  (v9.4 - FAST EDITION)
-Verifikasi via chip nilai individual di panel (anti chip-terpotong).
-Delay dipercepat tapi tetap acak; wait popup saran (1.2s) TIDAK dipangkas.
-v9.4: STANDALONE AUTO-DETECT PORT — kalau dijalankan LANGSUNG (python, tanpa
-  UI), env IA_DEBUG_PORT tidak ada → dulu tetap nyasar di 9222 padahal Chrome
-  hidup di 9223 (UI v5.5 auto-switch kalau 9222 dipegang proses lain).
-  Sekarang: scan port 9222-9225, pakai port pertama yang dijawab Chrome.
-v9.3: MULTI-PORT — DEBUG_PORT dari env IA_DEBUG_PORT (default 9222).
-  UI v5.5 set env ini (auto-switch kalau 9222 dipakai proses lain).
-v9.2: HONEST Chrome check + launch ROBUST — fix 'cannot connect to chrome at
-  127.0.0.1:9222 / chrome not reachable' yang tetap muncul meski Chrome dibuka:
-  - cek DevTools ASLI /json/version (bukan socket TCP mentah — port kebuka ≠
-    Chrome hidup: proses lain di 9222 / Chrome zombie lolos cek palsu).
-  - auto-launch: tutup dulu instance Chrome debug lama TANPA port (launch baru
-    hanya diteruskan ke instance lama lalu exit → port tidak pernah aktif),
-    profil debug UNIFIED C:\\ChromeDebugProfile (dulu %TEMP%\\ChromeDebug_Accurate
-    — berebut port 9222 dengan tab SJ GIS), poll sampai Chrome menjawab.
-  - chromedriver connect dibungkus retry 3x + pesan error jujur.
+filter_pembuat_data.py — Filter draf Penyesuaian Persediaan Accurate Online
+berdasarkan "Pembuat Data" (nama cabang). Dijalankan sebagai tahap [FILTER]
+sebelum unduh_xls_loop.py (via UI, atau standalone).
+
+Env: IA_FILTER_BRANCHES (daftar cabang, dipisah koma — disuntik UI),
+IA_DEBUG_PORT (port Chrome debug).
 """
 import time
 import json
@@ -40,8 +28,6 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException,
 )
 
-# v9.4: port debug = env dari UI v5.5 (port AKTUAL — 9223/9224/9225 kalau 9222
-# dipegang proses lain) / auto-detect standalone / default 9222.
 DEBUG_PORT_CANDIDATES = (9222, 9223, 9224, 9225)
 
 def _resolve_debug_port():
@@ -415,7 +401,6 @@ def launch_chrome_silent():
     return False
 
 def connect_chrome():
-    # v9.2: cek DevTools ASLI (bukan cuma socket) + auto-launch robust + retry.
     ok, info = devtools_version()
     if not ok:
         say("  Chrome  : belum aktif — mencoba meluncurkan Chrome debug...")
@@ -437,7 +422,7 @@ def connect_chrome():
             return webdriver.Chrome(options=opt)
         except Exception as e:
             last = e
-            say(f"  ⚠ chromedriver gagal (coba {attempt}/3): {type(e).__name__}")
+            say(f"  [WARNING] chromedriver gagal (coba {attempt}/3): {type(e).__name__}")
             ok2, info2 = devtools_version()
             if not ok2:
                 raise RuntimeError(

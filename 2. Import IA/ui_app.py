@@ -1,239 +1,13 @@
 """
-ui_app.py — tampilan aplikasi Import IA (v5.9, pasangan accurate_bot.py v4.12).
-Tab: Otomasi | Database COA & Keterangan | Download Draft IA | Download SJ GIS | Screen Shot Power BI.
+ui_app.py — UI terpadu Inventory Adjustment (v6.0, pasangan accurate_bot.py v4.12).
 
-v5.9: HONEST EXIT CODE pipeline Download Draft IA. Bug: log popup menampilkan
-  'SELESAI (kode 0) — OK 0, GAGAL 0' padahal unduh_xls_loop.py gagal total
-  (exit 1, '0 transaksi terbaca') — exit code script TIDAK PERNAH
-  dipropagasikan (dl_done selalu 0 kecuali user STOP). Fix:
-  1. _dl_worker simpan exit code tahap [UNDUH] → dl_done pakai kode ASLI.
-  2. Pasangan unduh_xls_loop.py v7.4 sekarang emit marker yang cocok dengan
-     parser lama UI: 'SIKLUS i/n' (progress bar), 'SIKLUS SELESAI' (counter
-     OK), '[ERROR] E_XXX :' (counter GAGAL), 'Berhasil diunduh : N' +
-     'Gagal   : N' (rekap akhir). Dulu format script tidak pernah match
-     parser → counter OK/GAGAL selalu 0/0 walau 12/12 sukses.
+Tab: Otomasi | Database COA & Keterangan | Download Draft IA | Download SJ GIS.
 
-v5.8: TRACE PEMINDAHAN DOKUMEN — "tampilkan riwayat mereka beneran dipindah ke
-  folder mana, jangan ada silent error". v5.7 cuma log path RELATIF + hitungan
-  akhir; non-file (folder/symlink) di-skip DIAM-DIAM tanpa log → celah silent
-  error. v5.8 menutup celah:
-  1. LOG PATH ABSOLUT: setiap file log "[PINDAH] <src_file>" lalu "        →
-     <target_file>" — path lengkap, bisa di-copy ke Explorer untuk verifikasi.
-  2. POST-MOVE VERIFICATION: setelah shutil.move, cek (a) file tujuan ADA dan
-     (b) file sumber HILANG. Kalau salah satu tidak → [FAIL-VERIFY] (silent
-     error catcher — move klaim sukses tapi state inkonsisten).
-  3. NO SILENT SKIP: listdir diperiksa SEMUA entri. Non-file (folder/symlink)
-     dipisah dan di-log eksplisit "[INFO] Non-file/symlink di-skip" — tidak
-  ada lagi entri yang hilang tanpa jejak.
-  4. RECONCILIATION: total_sumber_file == dipindah + skip-ada + skip-nama +
-     gagal + gagal-verify. Selisih != 0 → "[PERHATIAN] N file TIDAK TERCATAT".
-  5. RIWAYAT SECTION: akhir log muncul tabel "NO | STATUS | FILENAME | PATH
-     TUJUAN" untuk SEMUA file (pindah/skip/gagal) — user bisa trace 1-per-1.
-  6. HISTORY FILE: trace lengkap + ringkasan ditulis ke
-     <app>/move_history/sj_move_YYYYMMDD_HHMMSS.log — persist di disk, bisa
-     dibuka ulang setelah app ditutup. Path di-echo ke UI log.
-
-v5.7: FITUR BARU tab Download SJ GIS — 'Pindahkan ke Folder Induk': pindahkan
-  hasil dokumen (IT.YYYY.MM.NNNNN_DD-MM-YYYY_B.xxxx.RESTO.ext) ke struktur
-  [ALAMAT_INDUK]/RESTO/TAHUN/MM.BULAN/HARI/ otomatis — alamat lengkap sudah
-  tersimpan di nama file, tinggal parse. Tombol terpisah: 'Simpan Alamat
-  Induk' + 'Pilih Folder Sumber' + 'Pindahkan ke Folder Induk'. Folder tujuan
-  dibuat otomatis (tahun/bulan kadang 'random tidak ada' → program pastikan);
-  tanggal folder TANPA leading zero (1..31); konflik → SKIP (tidak ditimpa);
-  nama tidak match pola → SKIP + alasan. Kedua path persist di
-  ui_settings.json. Log jujur per file + ringkasan akhir.
-
-v5.6: bump pasangan accurate_bot.py v4.12 — FIX KRITIS 'Gagal upload: module
-  selenium.webdriver.support has no attribute expected_conditions' (bug proxy
-  EC lazy-import v4.10/v4.11; reproduksi + bukti fix pakai Selenium asli +
-  Chromium asli attach port 9222). Tidak ada perubahan logika UI lain.
-
-v5.5: FIX "Chrome 9222 tidak terdeteksi padahal sudah klik tombol Buka Chrome":
-  ROOT CAUSE (deep): Chrome TIDAK PERNAH error kalau gagal bind port debug —
-  jendela tetap terbuka normal, tapi DevTools tidak pernah aktif. Gagal bind
-  terjadi kalau: (a) port 9222 dipegang PROSES LAIN (bukti dari log user:
-  cek socket v8.13 bilang port TERBUKA, tapi chromedriver bilang 'chrome not
-  reachable' → yang listen bukan Chrome yang sehat); atau (b) policy
-  perusahaan DevToolsRemoteDebuggingAllowed=0 memblokir debugging total.
-  v5.3/v5.4 hanya bunuh chrome lama + relaunch — tidak menyelesaikan (a)/(b).
-  PERBAIKAN:
-  1. DIAGNOSIS JUJUR: port_owner(port) — netstat -ano + tasklist → log persis
-     NAMA PROSES + PID yang duduk di tiap kandidat port. User akhirnya tahu
-     'deep ada apa' di port 9222-nya.
-  2. AUTO PORT-SWITCH: kalau 9222 dipakai proses lain → Chrome debug otomatis
-     diluncurkan di port bebas berikutnya (9223/9224/9225). Port tersimpan di
-     ui_settings.json, disinkronkan ke: label UI, os.environ['IA_DEBUG_PORT']
-     (semua subprocess: download_sj_gis.py / unduh_xls_loop.py /
-     filter_pembuat_data.py mewarisi), dan bot.DEBUG_PORT (tab Otomasi).
-  3. _sj_check_chrome() MULTI-PORT: cek port tersimpan dulu, lalu semua
-     kandidat — Chrome hidup di port mana pun tetap terdeteksi.
-  4. [FAIL] jujur lengkap: cetak pemilik port + perintah reg query utk cek
-     policy DevToolsRemoteDebuggingAllowed + perintah launch manual utk
-     melihat error Chrome langsung.
-  5. Tombol diganti nama 'Buka Chrome Debug' (port aktual tampil di label).
-
-v5.4: FIX "MULAI.bat lama banget / UI tak muncul-muncul":
-  1. [BUG KRITIS v5.3] REQUIRED_BOT_VERSION masih "4.8" padahal accurate_bot
-     sudah v4.9+ → check versi GAGAL → dialog error + SystemExit → UI TIDAK
-     PERNAH muncul. Sekarang "4.10" (dan accurate_bot v4.10).
-  2. FAST STARTUP — selenium tidak lagi di-import saat startup:
-       - ui_app.py: `from selenium import webdriver` / `Options` dihapus dari
-         level atas; di-import LOKAL di _run_worker (satu-satunya pemakai).
-       - accurate_bot.py v4.10: import selenium jadi LAZY (proxy _LazySelenium)
-         → import accurate_bot < 0.5s.
-     Import selenium itu BERAT (2-10 detik cold start Windows — ribuan file
-     .py discan Windows Defender, apalagi setelah git pull/update). Dulu UI
-     baru muncul setelah selenium selesai di-import.
-  3. _load_db() ditunda via after() — baca database Excel (openpyxl) bisa
-     makan 1-2s; jangan blok first paint. Window ter-paint dulu, DB menyusul.
-  4. _sj_check_chrome() startup ditunda via after(300) — cek jaringan (2s
-     timeout kalau ada zombie di port 9222) tidak lagi blok pembangunan UI.
-  5. MULAI.bat: gerbang `pause >nul` DIHAPUS — dulu wajib tekan ENTER dulu
-     (klik mouse tidak ngaruh!) → terasa 'UI tak muncul-muncul'. Sekarang
-     klik MULAI.bat = langsung load UI.
-
-v5.3: FIX "cannot connect to chrome at 127.0.0.1:9222 / chrome not reachable"
-  yang TETAP muncul meski tombol 'Buka Chrome 9222' diklik — SEMUA cek Chrome
-  sekarang JUJUR + tombol launch jadi ROBUST:
-  1. _sj_check_chrome(): cek DevTools ASLI http://127.0.0.1:9222/json/version
-     (bukan socket TCP mentah — port kebuka ≠ Chrome hidup: proses lain di
-     9222 / Chrome zombie lolos cek socket, lalu chromedriver gagal).
-     Label sekarang menampilkan versi Chrome ASLI, mis. "Chrome 9222: ✓ 140.0...".
-  2. _sj_launch_chrome() ROBUST — root cause tombol lama gagal mengaktifkan
-     port: kalau chrome.exe SUDAH jalan dengan profil C:\\ChromeDebugProfile
-     TANPA port 9222 (sisa session lama / Chrome relaunch setelah update),
-     perintah launch baru cuma DITERUSKAN ke instance lama lalu exit →
-     port TIDAK PERNAH aktif. Fix berurutan:
-       (a) kalau DevTools sudah hidup → TIDAK relaunch (session login aman);
-       (b) tutup dulu chrome.exe lama dengan profil debug (surgical via
-           PowerShell — Chrome PRIBADI tidak disentuh);
-       (c) launch + flag --no-first-run --no-default-browser-check
-           --hide-crash-restore-bubble;
-       (d) poll /json/version maks 30s + log versi Chrome — gagal = pesan
-           jujur + langkah perbaikan (bukan 'tunggu lalu klik lagi' tanpa akhir).
-  3. UNIFIKASI profil debug: tab Otomasi (accurate_bot.py v4.9) dulu pakai
-     %TEMP%\\ChromeDebug_Accurate, tab SJ GIS pakai C:\\ChromeDebugProfile —
-     DUA profil berebut port 9222 (hanya satu yang bind; koneksi bisa
-     nyasar). Sekarang semua pakai C:\\ChromeDebugProfile: login Accurate
-     cukup SEKALI, semua tab pakai Chrome yang sama.
-  4. _start_sj_download(): pesan pre-check jujur (menyebut /json/version).
-
-v5.2: Professional log formatting across all 3 tool scripts (unduh_xls_loop.py,
-  filter_pembuat_data.py, download_sj_gis.py, app.py) + UI cleanup. Removed
-  "Cek Chrome" button from SJ GIS tab (auto-check 3s after launch + auto-check
-  on Mulai Download is sufficient). Removed "Deteksi Ulang" button from SJ GIS
-  tab (auto-detect on startup sufficient). Updated SJ GIS worker log parser to
-  detect new ✅ Selesai success marker (in addition to legacy [DONE]).
-
-v5.1: Chrome anti-throttle flags di _sj_launch_chrome
-  (--disable-background-timer-throttling,
-   --disable-backgrounding-occluded-windows,
-   --disable-renderer-backgrounding) — user boleh switch ke app lain selama
-  tool berjalan tanpa Chrome mem-throttle JS timers / rendering. README di-
-  update dengan guidance "stay on Chrome" + anti-throttle flags.
-
-v5.0: MAJOR REFACTOR — ganti inline log Text widgets (dl_text/sj_text/ss_text)
-yang 0px/invisible (lines di-insert via _drain_queue tapi widget tinggi 0px,
-tak kelihatan — root cause: grid layout gives 0px to log row on sebagian
-DPI/resolution combo) dengan popup log windows berbasis SimpleLogPopup
-class (tk.Toplevel — pola proven-VISIBLE dari Otomasi tab's ProcessLogWindow).
-
-Changes:
-  1. SimpleLogPopup class — popup dgn Text + scrollbar + Bersihkan btn, hidden
-     by default, shown via _show_*_logwin atau auto-open di _start_*.
-  2. 3 popup instances (dl_logwin, sj_logwin, ss_logwin) via _ensure pattern.
-  3. Card 3 (inline log) DIHAPUS dari DL, SJ, SS tabs (was 0px invisible).
-  4. 'Log Proses' button di-Card 2 tiap tab (open popup).
-  5. _drain_queue route dl_log/sj_log/ss_log -> popup.append() (bukan inline
-     Text insert); dl_done/sj_done/ss_done -> popup.append('Selesai').
-  6. Auto-open popup + clear saat klik 'Mulai' (_start_download/_start_sj_download/_start_ss).
-  7. _dl_clear/_sj_clear/_ss_clear -> popup.clear(); _ss_test_log -> popup.append.
-  8. _dl_text_wheel/_sj_log_wheel/_ss_text_wheel DIHAPUS (no inline Text utk
-     scroll). _sj_text_wheel DIPERTAHANKAN (scroll sj_kodes_text input box,
-     BUKAN log — penamaan misleading tapi bindingnya ke input box).
-  9. Card 4 'Kode Gagal' (SJ tab, sj_failed_text) TIDAK diubah — terpisah
-     dari log, hanya display kode yg gagal.
- 10. Fix folder detection: _detect_dl_folder sekarang cari folder dgn SUBSTRING
-     match 'Download Draft IA' (akomodasi prefix '1. ' dll) — sebelumnya
-     exact-name match terhadap DL_FOLDER_NAME='Download Draft IA' GAGAL karena
-     folder sebenarnya bernama '1. Download Draft IA'.
- 11. _on_close destroy popup windows (dl_logwin, sj_logwin, ss_logwin).
- 12. Buka Folder Unduhan (SJ) + Buka Output (SS) dipindah ke Card 2 button row
-     (sebelumnya di Card 3 log button row yg dihapus).
-
-Root cause of inline Text 0px: grid layout gives 0px to log row on some
-DPI/resolution combos. v4.17-v4.19 tried pack, pack_propagate, grid minsize
-— none worked reliably. Popup window (tk.Toplevel) is ALWAYS visible
-(independent of tab grid layout) — same pattern as the proven-working
-ProcessLogWindow (Otomasi tab, sejak v3.x).
-v4.19: FIX log Text widgets (sj_text, ss_text, dl_text) yang 0px/invisible.
-Root cause: grid rowconfigure(N, weight=1) TANPA minsize memungkinkan row
-di-shrink ke 0px bila parent layout tidak mengalokasikan ruang cukup. Lines
-tetap di-insert via _drain_queue tapi Text widget tinggi 0px -> invisible.
-Fix: tambah minsize=300 ke log CARD rowconfigure(1) + minsize=280 ke log WRAP
-rowconfigure(0) untuk ketiga tab (SJ GIS + SS + DL). Tambahan minsize=300 ke
-parent view rowconfigure(1) (sjview/ssview/dlview) sebagai defensive layer.
-minsize = HARD floor — grid tidak bisa shrink row di bawah 300px. Text widget
-sticky=nsew akan mengisi 300px -> visible + scrollable. Tidak mengubah Text
-widget creation atau _drain_queue.
-v4.18: REVERT SS tab Card 3 (Log Screenshot) ke grid layout. v4.17 pakai
-pack_propagate(False) + pack() + height=15 untuk ss_text, tapi ini bikin
-ss_log_wrap Frame stuck di 0px (pack_propagate mencegah child men-size parent,
-grid luar tidak mengalokasikan ruang cukup). Text widget menerima lines via
-_drain_queue tapi invisible. Fix: revert ke grid layout EXACTLY match pattern
-WORKING SJ GIS tab sj_text — columnconfigure(0, weight=1) +
-rowconfigure(0, weight=1) + sticky=nsew, NO pack_propagate, NO explicit
-height. Keep: Test Log button, wheel scroll (MouseWheel + Button-4/5),
-ss_log_card.rowconfigure(1, weight=1). Sj_text TIDAK diubah (working).
-v4.17: redesign Card 3 (Log Screenshot) di tab Screen Shot — Text widget
-sebelumnya pakai grid tanpa explicit height, jadi pada sebagian DPI / theme
-combo ukurannya jadi mendekati 0px (lines tetap diinsert via _drain_queue,
-tapi tak terlihat). Sekarang: pack-based layout + pack_propagate(False) +
-height=15 explicit + scrollbar pack fill-y. Tambahan tombol "Test Log" di
-baris tombol Card 3 (sebelah Bersihkan + Buka Output) — push 8 dummy lines
-via jalur yang sama (_ss_log_line -> ui_queue -> _drain_queue) buat
-verifikasi widget. Kalau Test Log keliatan = widget OK, masalah ada di
-_ss_worker/subprocess; kalau Test Log kosong = widget/drain_queue bermasalah.
-"Buka Output" dipindah dari ss_ctl_card ke baris tombol Card 3 (sebelah
-Test Log + Bersihkan). Sj_text (tab Download SJ GIS) TIDAK diubah — layout
-mirip tapi sudah ada wheel scroll dan user tidak report issue, jangan
-break working code. .bat encoding fix: em dash (U+2014) di MULAI.bat +
-SETUP.bat diganti hyphen-minus biasa (CMD gak parse Unicode em dash ->
-"'—' is not recognized" errors). UI Python tetap Unicode (Tkinter handle
-em dash + emoji OK).
-v4.14: tab kelima "Screen Shot Power BI" — menjalankan app.py (folder
-'4. Screen Shot Power BI') sebagai subprocess `app.py --cli`. 3 cards:
-(1) Konfigurasi: Power BI URL + Pages + Output folder + Format (PNG/PDF);
-(2) Resto & Opsi: Text multi-utk daftar resto + 5 V16 checkboxes (sequential
-nav / reuse screenshot / merge stability / light recovery /
-force-click Next Page) + tombol Mulai / Hentikan / Buka Output + progressbar
-+ status label; (3) Log terminal-style + scrollbar + Bersihkan. UI baca +
-tulis config.json di folder 4 (sumber kebenaran). _ss_worker menjalankan
-subprocess, parse stdout line-by-line; marker 'PROGRESS: cur/total label'
--> progress bar, 'DONE: success=N failed=N' -> status, sisanya -> log
-widget. Auto-detect path app.py via _ss_detect_script (relatif ke file ini).
-Playwright + Chromium wajib terpasang (dipasang otomatis oleh launch.bat di
-folder 4, atau oleh ensure_playwright() di app.py saat runtime).
-v4.13: Card 4 "Kode Gagal" di tab Download SJ GIS (row 2, di bawah Log card,
-compact fixed-height). Pasangan download_sj_gis.py v8.13. Worker parse
-marker 'SJ_RESULT_FAIL: <kodes>' dari stdout subprocess, push ke ui_queue
-tag 'sj_failed'. _drain_queue handle 'sj_failed' -> _sj_set_failed_kodes
-populate Text widget (red if ada gagal, gray placeholder 'Tidak ada kode
-gagal' jika 0). Title label update count: '4. Kode Gagal (N)'. 3 tombol:
-Copy (clipboard), Pindahkan ke Input (replace input box utk retry), Bersihkan.
-_start_sj_download clear failed list on new run.
-v4.12: tombol "Buka Chrome 9222" di Card 2 (Kontrol) tab Download SJ GIS —
-meluncurkan chrome.exe dengan --remote-debugging-port=9222 +
---user-data-dir=C:\\ChromeDebugProfile lalu buka https://accurate.id.
-Auto-finds chrome.exe (Program Files / x86 / LOCALAPPDATA / PATH). Setelah
-launch: tunggu 3s + auto re-check port 9222 via _sj_check_chrome(). Non-blocking
-(subprocess.Popen). Tidak simpan password — user login manual sekali, sesi
-persist di C:\\ChromeDebugProfile.
-v4.11: tab keempat "Download SJ GIS" — menjalankan download_sj_gis.py (v8.12,
-folder 3. Download SJ GIS) sebagai subprocess. Kode SJ dikirim via env var
-SJ_GIS_KODES (string dipisah koma). Stdout direplay ke widget log terminal
-style + progress bar (parse [X/Y] pattern dari output say()).
-v4.10: pipeline Download = [FILTER] lalu [UNDUH]; nama cabang tersimpan di ui_settings.json.
+Pipeline Download Draft IA menjalankan filter_pembuat_data.py lalu
+unduh_xls_loop.py sebagai subprocess; exit code tahap UNDUH dipropagasikan
+ke ringkasan akhir. Download SJ GIS menjalankan download_sj_gis.py dengan
+kode dari input pengguna (env SJ_GIS_KODES) plus fitur pemindahan dokumen
+ke Folder Induk dengan trace + riwayat di move_history/.
 """
 import os
 import re
@@ -249,14 +23,24 @@ from datetime import datetime, date
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-# v5.4: import selenium DIHAPUS dari level atas (dulu di sini:
-# `from selenium import webdriver` + `Options`) — selenium itu BERAT
-# (2-10 detik cold start Windows) dan cuma dipakai _run_worker.
-# Sekarang di-import lokal di _run_worker → UI muncul cepat.
+# import selenium dilakukan lokal di _run_worker (import-nya berat di cold
+# start Windows; UI harus muncul cepat).
 
-# v4.15: merged main.py — ui_app.py sekarang entry point langsung.
-# import accurate_bot + version check di-wrap try/except (preserve nice error dialog
-# dari main.py lama). Kalau import/version gagal -> messagebox dialog (bukan traceback).
+# pythonw (windowless) support: sys.stdout/stderr is None saat dijalankan
+# dengan pythonw.exe. print() akan raise AttributeError → arahkan ke devnull.
+for _s in ("stdout", "stderr"):
+    if getattr(sys, _s, None) is None:
+        try:
+            setattr(sys, _s, open(os.devnull, "w"))
+        except Exception:
+            pass
+
+# Flag subprocess: cegah jendela CMD muncul sekejap saat UI (pythonw) spawn
+# subprocess console (netstat/tasklist/powershell/tool python).
+_NO_WINDOW = (subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+
+# Import accurate_bot + cek versi di-wrap try/except: kalau gagal, tampilkan
+# dialog error (bukan traceback mentah).
 try:
     import accurate_bot as bot
     REQUIRED_BOT_VERSION = "4.12"
@@ -278,7 +62,6 @@ DL_FOLDER_NAME = "Download Draft IA"
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads")
 DEFAULT_BRANCHES = "RESTO.PWKTAM, RESTO.KWGGAL"
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_settings.json")
-# v5.8: folder history pemindahan dokumen — 1 file per run, persist di disk
 # supaya user bisa trace ulang setelah app ditutup. Dibuat on-demand.
 SJ_HISTORY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "move_history")
 
@@ -299,21 +82,16 @@ C_INFO_BG = "#f8fafc"
 C_TERM_BG = "#0b1220"
 
 # ============================================================
-# PORT DEBUG CHROME (v5.5: multi-port + diagnosis + auto-switch)
+# PORT DEBUG CHROME (kandidat multi-port + auto-switch)
 # ============================================================
-# Chrome TIDAK error kalau gagal bind port debug (port dipakai proses lain /
-# diblokir policy) — jendela tetap terbuka normal, DevTools tidak pernah
-# aktif. Karena itu kandidat port disiapkan lebih dari satu: kalau 9222
-# dipakai proses lain, Chrome debug otomatis diluncurkan di port bebas
-# berikutnya. Semua tool (UI + subprocess + bot) disinkronkan lewat
-# IA_DEBUG_PORT / bot.DEBUG_PORT — lihat _sj_apply_debug_port.
+# Jika 9222 dipakai proses lain, Chrome debug otomatis diluncurkan di port
+# bebas berikutnya. Semua tool disinkronkan lewat IA_DEBUG_PORT /
+# bot.DEBUG_PORT (lihat _sj_apply_debug_port).
 DEBUG_PORT_CANDIDATES = (9222, 9223, 9224, 9225)
 
 def devtools_probe(port, timeout=2.0):
-    """(ok, info) — True hanya kalau Chrome DevTools di `port` BETUL-BETUL
-    menjawab /json/version dengan JSON berisi "Chrome/...". Ini satu-satunya
-    cek yang jujur: port TCP kebuka ≠ Chrome hidup (proses lain di port itu
-    lolos cek socket → chromedriver gagal 'chrome not reachable')."""
+    """Cek Chrome DevTools: True hanya kalau `port` menjawab /json/version
+    dengan JSON berisi "Chrome/..." (port TCP terbuka saja tidak cukup)."""
     try:
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{port}/json/version", timeout=timeout) as r:
@@ -326,14 +104,14 @@ def devtools_probe(port, timeout=2.0):
         return False, type(e).__name__
 
 def port_owner(port):
-    """(pid, nama_proses) yang LISTEN di `port`, atau None. Windows:
-    netstat -ano + tasklist. Dipakai untuk DIAGNOSIS JUJUR — menjawab 'deep
-    ada apa di port 9222': nama program + PID yang menumpang port itu."""
+    """(pid, nama_proses) yang LISTEN di `port`, atau None (Windows:
+    netstat + tasklist)."""
     if sys.platform != "win32":
         return None
     try:
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"],
-                             capture_output=True, text=True, timeout=10).stdout or ""
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=_NO_WINDOW).stdout or ""
         pid = None
         for line in out.splitlines():
             parts = line.split()
@@ -346,7 +124,8 @@ def port_owner(port):
         if not pid:
             return None
         tl = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"],
-                            capture_output=True, text=True, timeout=10).stdout or ""
+                            capture_output=True, text=True, timeout=10,
+                            creationflags=_NO_WINDOW).stdout or ""
         for line in tl.splitlines():
             tokens = line.split()
             if len(tokens) >= 2 and tokens[1] == pid:
@@ -355,9 +134,8 @@ def port_owner(port):
     except Exception:
         return None
 
-
 # ============================================================
-# PEMINDAHAN DOKUMEN SJ → FOLDER INDUK (v5.8 — FULL TRACE + post-move verify)
+# PEMINDAHAN DOKUMEN SJ → FOLDER INDUK (trace + verifikasi setelah move)
 # Nama file output download_sj_gis.py sudah menyimpan "alamat":
 #   IT.2026.10.00510_01-10-2026_B.1001.MLGPAR.pdf
 #   └─ kode SJ         └ DD-MM-YYYY  └ cabang → resto = segmen terakhir
@@ -371,7 +149,6 @@ SJ_BULAN_MAP = {
     "09": "09.SEPTEMBER", "10": "10.OKTOBER", "11": "11.NOVEMBER", "12": "12.DESEMBER",
 }
 SJ_MOVE_RE = re.compile(r"^IT\.\d{4}\.\d{2}\.\d+_(\d{2})-(\d{2})-(\d{4})_.+$")
-
 
 def sj_parse_move_target(filename, induk_dir):
     """(target_dir, None) kalau nama valid, atau (None, alasan) kalau tidak.
@@ -398,27 +175,13 @@ def sj_parse_move_target(filename, induk_dir):
         return None, "kode resto kosong (segmen terakhir nama)"
     return os.path.join(induk_dir, resto, yyyy, bulan, str(hari)), None
 
-
 def sj_move_documents(src_dir, induk_dir, log):
-    """Pindahkan SEMUA file SJ valid dari src_dir ke struktur folder induk.
-
-    v5.8 — FULL TRACE + post-move verification (tutup celah silent error):
-      - listdir diperiksa SEMUA entri. Non-file (folder/symlink) dipisah dan
-        di-log eksplisit — tidak ada lagi entri hilang tanpa jejak.
-      - Setiap file: log PATH ABSOLUT sumber + PATH ABSOLUT tujuan.
-      - Setelah shutil.move: VERIFY (a) file tujuan ADA, (b) file sumber
-        HILANG. Kalau salah satu tidak konsisten → [FAIL-VERIFY] (silent
-        error catcher — move klaim sukses tapi state tidak sesuai).
-      - Reconciliation: total_sumber == dipindah + skip-ada + skip-nama +
-        gagal + gagal-verify. Selisih != 0 → [PERHATIAN] silent error.
-      - res['trace'] berisi list tuple (filename, status, target_path,
-        catatan) — dipakai worker utk RIWAYAT section + history file.
-
-    Aturan lama tetap (disepakati user):
-      - Folder target dibuat otomatis (resto/tahun/MM.BULAN/hari).
-      - File sudah ada di tujuan → SKIP, tidak ditimpa.
-      - Nama tidak match pola → SKIP + alasan.
-    """
+    """Pindahkan file SJ valid dari src_dir ke struktur folder induk
+    (resto/tahun/bulan/hari). Setiap file di-log lengkap (sumber, tujuan),
+    diverifikasi setelah move, dan dihitung ulang di akhir (reconciliation).
+    File yang sudah ada di tujuan di-skip, nama yang tidak match pola
+    di-skip dengan alasan. res['trace'] dipakai untuk tabel riwayat +
+    file history."""
     import shutil
     res = {"moved": [], "skipped_exist": [], "skipped_name": [],
            "failed": [], "failed_verify": [], "non_file": [], "trace": []}
@@ -498,15 +261,9 @@ def sj_move_documents(src_dir, induk_dir, log):
             f"Cek listdir sumber vs trace.")
     return res
 
-
 def sj_write_history_file(res, src_dir, induk_dir, started_at, history_dir):
-    """Tulis trace pemindahan ke file persist (v5.8). Dipanggil worker setelah
-    sj_move_documents selesai. Return path file history (atau None kalau gagal).
-
-    Isi: header (waktu, sumber, induk) + tabel trace (NO|STATUS|FILENAME|PATH
-    TUJUAN|CATATAN) + ringkasan kategori + reconciliation. Format text polos
-    supaya bisa dibuka Notepad / di-copy ke Excel / chat.
-    """
+    """Tulis trace pemindahan ke file log persist. Return path file (atau
+    None jika gagal). Format teks polos."""
     try:
         os.makedirs(history_dir, exist_ok=True)
     except Exception:
@@ -554,7 +311,6 @@ def sj_write_history_file(res, src_dir, induk_dir, started_at, history_dir):
     except Exception:
         return None
 
-
 # ============================================================
 # PENGATURAN TERSIMPAN
 # ============================================================
@@ -566,7 +322,6 @@ def load_settings():
     except Exception:
         return {}
 
-
 def save_settings(data):
     try:
         with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
@@ -574,7 +329,6 @@ def save_settings(data):
         return True
     except Exception:
         return False
-
 
 def _wheel_steps(e):
     if getattr(e, "delta", 0):
@@ -584,7 +338,6 @@ def _wheel_steps(e):
     if getattr(e, "num", 0) == 5:
         return 1
     return 0
-
 
 class ScrollableBody(ttk.Frame):
     def __init__(self, master, **kw):
@@ -642,7 +395,6 @@ class ScrollableBody(ttk.Frame):
                     self.unbind_all(seq)
                 except Exception:
                     pass
-
 
 class ProcessLogWindow(tk.Toplevel):
     def __init__(self, master):
@@ -745,17 +497,9 @@ class ProcessLogWindow(tk.Toplevel):
             pass
         self.lift()
 
-
 class SimpleLogPopup(tk.Toplevel):
-    """Popup log window (proven visible — unlike inline Text which gets 0px).
-    One instance per tab (DL, SJ, SS). Hidden by default, shown via button or
-    auto-open. Reusable (withdraw on close, deiconify on show — NOT destroyed).
-
-    v5.0: replaces the broken inline log Text widgets (dl_text/sj_text/ss_text)
-    which had 0px height on some DPI/resolution combos. Pattern is identical to
-    the proven-working ProcessLogWindow (Otomasi tab) — tk.Toplevel is ALWAYS
-    visible, independent of the parent tab's grid layout.
-    """
+    """Popup log window per tab (DL, SJ). Hidden by default; shown via button
+    or auto-open. Reusable (withdraw on close, deiconify on show)."""
     def __init__(self, master, title="Log"):
         super().__init__(master)
         self.title(title)
@@ -818,7 +562,6 @@ class SimpleLogPopup(tk.Toplevel):
         except Exception:
             pass
 
-
 class AutoImportApp(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -850,50 +593,26 @@ class AutoImportApp(tk.Tk):
         self.dl_proc = None
         self.dl_branches = ""
 
-        # ---- Download SJ GIS (tab keempat, v4.11) ----
+        # ---- Download SJ GIS ----
         self.sj_running = False
         self.sj_stop = threading.Event()
         self.sj_proc = None
         self.sj_kodes = []
         self.sj_script_path = None
-        # v4.13: list kode yg GAGAL di run terakhir (diparse dari marker
-        # 'SJ_RESULT_FAIL:' line by _sj_worker). Di-populate ke Card 4
-        # 'Kode Gagal' via _sj_set_failed_kodes. Reset tiap _start_sj_download.
         self.sj_failed_kodes = []
 
-        # ---- Screen Shot Power BI (tab kelima, v4.14) ----
-        # app.py di folder '4. Screen Shot Power BI' (berdampingan dgn folder
-        # '2. Import IA' ini). Dijalankan sebagai subprocess `app.py --cli`.
-        # Lihat _ss_worker + _ss_detect_script + _ss_load_config + _ss_save_config.
-        self.ss_running = False
-        self.ss_stop = threading.Event()
-        self.ss_proc = None
-        self.ss_script_path = None
-
-        # v5.0: popup log windows — one per tab (DL, SJ, SS). Lazy-init via
-        # _ensure_*_logwin (mirrors _ensure_logwin utk Otomasi tab). Hidden by
-        # default, shown via 'Log Proses' button or auto-opened when 'Mulai'
-        # clicked (clear+show in _start_download/_start_sj_download/_start_ss).
-        # Replaces broken inline dl_text/sj_text/ss_text (0px invisible).
+        # Popup log windows (DL, SJ) — lazy-init, hidden by default, shown via
+        # 'Log Proses' button or auto-opened when 'Mulai' is clicked.
         self.dl_logwin = None
         self.sj_logwin = None
-        self.ss_logwin = None
 
         self._setup_style()
         self._build_ui()
         self._apply_settings()
-        # v5.4: _load_db (baca database Excel via openpyxl, bisa 1-2s)
-        # DITUNDA sampai window ter-paint — jangan blok first paint.
-        # Defensive defaults supaya handler yang jalan sebelum DB termuat
-        # tidak crash.
         self.db_map = {}
         self.db_meta = {"files": [], "total_rows": 0}
         self.after(150, lambda: self._load_db(silent=True))
         self._detect_dl_folder()
-        # v5.5: sinkronkan port debug tersimpan → env IA_DEBUG_PORT (semua
-        # subprocess UI mewarisi env) + bot.DEBUG_PORT (tab Otomasi).
-        # _sj_check_chrome()/_sj_launch_chrome() bisa ganti port otomatis
-        # nanti; setiap pergantian lewat _sj_apply_debug_port().
         if getattr(self, "sj_debug_port", None):
             self._sj_apply_debug_port(self.sj_debug_port, persist=False)
         self.after(100, self._drain_queue)
@@ -934,7 +653,7 @@ class AutoImportApp(tk.Tk):
 
         footer = tk.Frame(self, bg=C_FOOTER)
         footer.pack(fill="x", side="bottom")
-        self.stop_btn = ttk.Button(footer, text="■  HENTIKAN", style="Danger.TButton",
+        self.stop_btn = ttk.Button(footer, text="Hentikan", style="Danger.TButton",
                                    command=self.stop_automation, state="disabled")
         self.stop_btn.pack(side="left", padx=(20, 8), pady=14)
         ttk.Button(footer, text="Log Proses", command=self._show_logwin).pack(side="left", padx=8, pady=14)
@@ -946,12 +665,10 @@ class AutoImportApp(tk.Tk):
         tab_db = ttk.Frame(self.notebook)
         tab_dl = ttk.Frame(self.notebook)
         tab_sj = ttk.Frame(self.notebook)
-        tab_ss = ttk.Frame(self.notebook)
         self.notebook.add(tab_auto, text="  Otomasi  ")
         self.notebook.add(tab_db, text="  Database COA & Keterangan  ")
         self.notebook.add(tab_dl, text="  Download Draft IA  ")
         self.notebook.add(tab_sj, text="  Download SJ GIS  ")
-        self.notebook.add(tab_ss, text="  Screen Shot Power BI  ")
 
         # ================= TAB OTOMASI =================
         self.scroller = ScrollableBody(tab_auto)
@@ -1023,13 +740,13 @@ class AutoImportApp(tk.Tk):
 
         btn_row = tk.Frame(mode_card, bg=C_CARD)
         btn_row.grid(row=1, column=0, sticky="ew", padx=14, pady=(4, 10))
-        self.start_approve_btn = ttk.Button(btn_row, text="▶  Simpan Approve", style="Success.TButton",
+        self.start_approve_btn = ttk.Button(btn_row, text="Simpan Approve", style="Success.TButton",
                                             command=lambda: self.start_automation(bot.MODE_APPROVE))
         self.start_approve_btn.pack(side="left", padx=(0, 8))
-        self.start_draft_btn = ttk.Button(btn_row, text="▶  Simpan Draft", style="Primary.TButton",
+        self.start_draft_btn = ttk.Button(btn_row, text="Simpan Draft", style="Primary.TButton",
                                           command=lambda: self.start_automation(bot.MODE_DRAFT))
         self.start_draft_btn.pack(side="left", padx=(0, 8))
-        self.start_import_btn = ttk.Button(btn_row, text="▶  Hanya Import", style="Warn.TButton",
+        self.start_import_btn = ttk.Button(btn_row, text="Hanya Import", style="Warn.TButton",
                                            command=lambda: self.start_automation(bot.MODE_IMPORT))
         self.start_import_btn.pack(side="left")
         self.start_buttons = [self.start_approve_btn, self.start_draft_btn, self.start_import_btn]
@@ -1076,7 +793,7 @@ class AutoImportApp(tk.Tk):
 
         # Right-click context menu for manual COA + Keterangan override
         self.tree_ctx_menu = tk.Menu(self.tree, tearoff=0)
-        self.tree_ctx_menu.add_command(label="✏  Set COA & Keterangan Manual", command=self._set_manual_coa_ket)
+        self.tree_ctx_menu.add_command(label="Set COA & Keterangan Manual", command=self._set_manual_coa_ket)
         self.tree.bind("<Button-3>", self._show_tree_ctx_menu)
 
         # ================= TAB DATABASE =================
@@ -1120,8 +837,6 @@ class AutoImportApp(tk.Tk):
         dlview.pack(fill="both", expand=True, padx=18, pady=16)
         dlview.columnconfigure(0, weight=1)
         dlview.columnconfigure(1, weight=1)
-        # v5.0: row 1 (Card 3 log) removed — popup log window replaces inline
-        # Text. No rowconfigure(1, weight=1, minsize=300) needed anymore.
 
         src_card = self._card(dlview, "1. Sumber & Lokasi")
         src_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
@@ -1155,15 +870,13 @@ class AutoImportApp(tk.Tk):
 
         dl_btns = tk.Frame(ctl_card, bg=C_CARD)
         dl_btns.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.dl_start_btn = ttk.Button(dl_btns, text="▶  Mulai Unduh XLS", style="Success.TButton",
+        self.dl_start_btn = ttk.Button(dl_btns, text="Mulai Unduh XLS", style="Success.TButton",
                                        command=self._start_download)
         self.dl_start_btn.pack(side="left", padx=(0, 8))
-        self.dl_stop_btn = ttk.Button(dl_btns, text="■  Hentikan", style="Danger.TButton",
+        self.dl_stop_btn = ttk.Button(dl_btns, text="Hentikan", style="Danger.TButton",
                                       command=self._stop_download, state="disabled")
         self.dl_stop_btn.pack(side="left", padx=(0, 8))
-        # v5.0: 'Log Proses' button — opens popup log window (replaces inline
-        # dl_text which was 0px invisible on some DPI/resolution combos).
-        ttk.Button(dl_btns, text="📋  Log Proses",
+        ttk.Button(dl_btns, text="Log Proses",
                    command=self._show_dl_logwin).pack(side="left")
 
         dl_prog = tk.Frame(ctl_card, bg=C_CARD)
@@ -1178,22 +891,11 @@ class AutoImportApp(tk.Tk):
                                       bg=C_INFO_BG, fg="#334155", padx=12, pady=8, font=F_BODY)
         self.dl_status_lbl.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 10))
 
-        # v5.0: Card 3 (Log Download) DIHAPUS — diganti popup log window
-        # (SimpleLogPopup, buka via 'Log Proses' button di Card 2 atas, atau
-        # auto-open saat klik 'Mulai Unduh XLS'). Inline dl_text Text widget
-        # 0px invisible pada sebagian DPI/resolution combo — root cause gagal
-        # diperbaiki oleh v4.17/v4.18/v4.19 (pack/grid/minsize — none worked
-        # reliably). Popup window (tk.Toplevel) selalu visible independent of
-        # tab grid layout. Lihat _ensure_dl_logwin + _show_dl_logwin +
-        # _drain_queue dl_log handler.
-
-        # ================= TAB DOWNLOAD SJ GIS (v4.11) =================
+        # ================= TAB DOWNLOAD SJ GIS =================
         sjview = ttk.Frame(tab_sj, style="TFrame")
         sjview.pack(fill="both", expand=True, padx=18, pady=16)
         sjview.columnconfigure(0, weight=1)
         sjview.columnconfigure(1, weight=1)
-        # v5.0: row 1 (Card 3 log) removed — popup log window replaces sj_text.
-        # Card 4 (Kode Gagal) sekarang di row 1 (sebelumnya row 2).
 
         # ---- Card 1: Input Kode SJ ----
         sj_in_card = self._card(sjview, "1. Input Kode SJ")
@@ -1239,33 +941,26 @@ class AutoImportApp(tk.Tk):
         sj_ctl_btns = tk.Frame(sj_ctl_card, bg=C_CARD)
         sj_ctl_btns.grid(row=3, column=0, sticky="ew", padx=14, pady=(0, 6))
         # "Buka Chrome Debug" tombol paling menonjol (paling sering dipakai utk mulai kerja).
-        # v5.5: nama tidak lagi mengunci '9222' — kalau 9222 dipakai proses lain,
-        # tombol ini otomatis pakai port bebas berikutnya (port tampil di label).
-        ttk.Button(sj_ctl_btns, text="🌐  Buka Chrome Debug",
+        ttk.Button(sj_ctl_btns, text="Buka Chrome Debug",
                    style="Success.TButton",
                    command=self._sj_launch_chrome).pack(side="left", padx=(0, 8))
-        # v5.2: "Deteksi Ulang" + "Cek Chrome" buttons removed — auto-detect
-        # on startup + auto-check 3s after "Buka Chrome 9222" + auto-check on
-        # "Mulai Download" is sufficient (less clutter, same functionality).
 
         sj_run_btns = tk.Frame(sj_ctl_card, bg=C_CARD)
         sj_run_btns.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.sj_start_btn = ttk.Button(sj_run_btns, text="▶  Mulai Download",
+        self.sj_start_btn = ttk.Button(sj_run_btns, text="Mulai Download",
                                        style="Success.TButton",
                                        command=self._start_sj_download)
         self.sj_start_btn.pack(side="left", padx=(0, 8))
-        self.sj_stop_btn = ttk.Button(sj_run_btns, text="■  Hentikan",
+        self.sj_stop_btn = ttk.Button(sj_run_btns, text="Hentikan",
                                       style="Danger.TButton", state="disabled",
                                       command=self._stop_sj_download)
         self.sj_stop_btn.pack(side="left", padx=(0, 8))
-        # v5.0: 'Log Proses' + 'Buka Folder Unduhan' (dipindah dari Card 3 log
-        # button row yang dihapus). Popup log window replaces inline sj_text.
-        ttk.Button(sj_run_btns, text="📋  Log Proses",
+        ttk.Button(sj_run_btns, text="Log Proses",
                    command=self._show_sj_logwin).pack(side="left", padx=(0, 8))
-        ttk.Button(sj_run_btns, text="📂  Buka Folder Unduhan",
+        ttk.Button(sj_run_btns, text="Buka Folder Unduhan",
                    command=self._sj_open_folder).pack(side="left")
 
-        # ---- v5.7: Pemindahan Dokumen ke Folder Induk ----
+        # ---- Pemindahan Dokumen ke Folder Induk ----
         # Nama file hasil download sudah menyimpan alamat lengkap
         # (IT.2026.10.00510_01-10-2026_B.1001.MLGPAR.pdf →
         #  MLGPAR/2026/10.OKTOBER/1/) — fitur ini tinggal parse + pindah.
@@ -1282,11 +977,11 @@ class AutoImportApp(tk.Tk):
         self.sj_doc_src_lbl.grid(row=7, column=0, sticky="ew", padx=14, pady=(0, 6))
         sj_move_btns = tk.Frame(sj_ctl_card, bg=C_CARD)
         sj_move_btns.grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 6))
-        ttk.Button(sj_move_btns, text="📁  Simpan Alamat Induk",
+        ttk.Button(sj_move_btns, text="Simpan Alamat Induk",
                    command=self._sj_pick_induk).pack(side="left", padx=(0, 6))
-        ttk.Button(sj_move_btns, text="📂  Pilih Folder Sumber",
+        ttk.Button(sj_move_btns, text="Pilih Folder Sumber",
                    command=self._sj_pick_docsrc).pack(side="left", padx=(0, 6))
-        self.sj_move_btn = ttk.Button(sj_move_btns, text="📦  Pindahkan ke Folder Induk",
+        self.sj_move_btn = ttk.Button(sj_move_btns, text="Pindahkan ke Folder Induk",
                                       style="Success.TButton",
                                       command=self._start_sj_move)
         self.sj_move_btn.pack(side="left")
@@ -1303,14 +998,7 @@ class AutoImportApp(tk.Tk):
                                       bg=C_INFO_BG, fg="#334155", padx=12, pady=8, font=F_BODY)
         self.sj_status_lbl.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 10))
 
-        # v5.0: Card 3 (Log Download SJ) DIHAPUS — diganti popup log window
-        # (SimpleLogPopup, buka via 'Log Proses' button di Card 2 atas, atau
-        # auto-open saat klik 'Mulai Download'). Inline sj_text Text widget
-        # 0px invisible — popup window selalu visible. Lihat _ensure_sj_logwin
-        # + _show_sj_logwin + _drain_queue sj_log handler. 'Buka Folder
-        # Unduhan' button dipindah ke Card 2 sj_run_btns.
-
-        # ---- Card 4: Kode Gagal (v4.13, v5.0: moved to row 1, col 0+1, compact fixed height) ----
+        # ---- Card 4: Kode Gagal ----
         # Built manually (NOT via _card() helper) so we can keep a reference to
         # the title Label and update its text with the failed-count later
         # (e.g. '4. Kode Gagal (2)').
@@ -1334,9 +1022,9 @@ class AutoImportApp(tk.Tk):
         # Buttons row.
         sj_fail_btns = tk.Frame(sj_fail_card, bg=C_CARD)
         sj_fail_btns.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 10))
-        ttk.Button(sj_fail_btns, text="\U0001f4cb Copy",
+        ttk.Button(sj_fail_btns, text="Copy",
                    command=self._sj_copy_failed).pack(side="left", padx=(0, 8))
-        ttk.Button(sj_fail_btns, text="\u21a9 Pindahkan ke Input",
+        ttk.Button(sj_fail_btns, text="Pindahkan ke Input",
                    command=self._sj_move_failed_to_input).pack(side="left", padx=(0, 8))
         ttk.Button(sj_fail_btns, text="Bersihkan",
                    command=self._sj_clear_failed).pack(side="left")
@@ -1345,169 +1033,12 @@ class AutoImportApp(tk.Tk):
 
         # ---- Inisialisasi indikator SJ (auto-detect script + cek chrome + load kodes) ----
         self._sj_detect_script()
-        # v5.5: port debug tersimpan dari run terakhir (bisa berubah otomatis
-        # kalau 9222 dipakai proses lain). _load_sj_settings() membacanya.
         self.sj_debug_port = 9222
-        # v5.7: path pemindahan dokumen (persist di ui_settings.json).
         self.sj_doc_induk = ""
         self.sj_doc_src = ""
         self.sj_moving = False
-        # v5.4: cek Chrome DITUNDA via after(300) — ini cek jaringan (urllib,
-        # timeout 2s kalau ada zombie di 9222); jangan blok pembangunan UI.
         self.after(300, self._sj_check_chrome)
         self._load_sj_settings()
-
-        # ================= TAB SCREEN SHOT POWER BI (v4.14) =================
-        # Menjalankan app.py (folder '4. Screen Shot Power BI') sebagai
-        # subprocess `app.py --cli`. Stdout diparse di _ss_worker:
-        #   PROGRESS: <cur>/<total> <label>   -> progressbar
-        #   DONE: success=<N> failed=<N>      -> status label
-        #   sisanya                           -> log widget
-        ssview = ttk.Frame(tab_ss, style="TFrame")
-        ssview.pack(fill="both", expand=True, padx=18, pady=16)
-        ssview.columnconfigure(0, weight=1)
-        ssview.columnconfigure(1, weight=1)
-        # v5.0: row 1 (Card 3 log) removed — popup log window replaces ss_text.
-
-        # ---- Card 1: Konfigurasi ----
-        ss_cfg_card = self._card(ssview, "1. Konfigurasi")
-        ss_cfg_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
-        ss_cfg_card.columnconfigure(1, weight=1)
-
-        # Power BI URL
-        tk.Label(ss_cfg_card, text="Power BI URL", bg=C_CARD, fg="#64748b",
-                 font=F_BODY).grid(row=1, column=0, sticky="w", padx=(14, 8), pady=(6, 4))
-        self.ss_url_var = tk.StringVar()
-        ttk.Entry(ss_cfg_card, textvariable=self.ss_url_var).grid(
-            row=1, column=1, columnspan=2, sticky="ew", padx=(0, 14), pady=(6, 4))
-
-        # Pages
-        tk.Label(ss_cfg_card, text="Pages", bg=C_CARD, fg="#64748b",
-                 font=F_BODY).grid(row=2, column=0, sticky="w", padx=(14, 8), pady=(0, 4))
-        self.ss_pages_var = tk.StringVar()
-        ttk.Entry(ss_cfg_card, textvariable=self.ss_pages_var, width=22).grid(
-            row=2, column=1, sticky="w", padx=(0, 8), pady=(0, 4))
-        tk.Label(ss_cfg_card, text="Contoh: 19,20,21,22 atau 19-22",
-                 bg=C_CARD, fg="#94a3b8", font=F_HINT, anchor="w").grid(
-            row=3, column=1, sticky="w", padx=(0, 8), pady=(0, 4))
-
-        # Output Folder
-        tk.Label(ss_cfg_card, text="Output Folder", bg=C_CARD, fg="#64748b",
-                 font=F_BODY).grid(row=4, column=0, sticky="w", padx=(14, 8), pady=(0, 4))
-        self.ss_output_var = tk.StringVar()
-        ttk.Entry(ss_cfg_card, textvariable=self.ss_output_var).grid(
-            row=4, column=1, sticky="ew", padx=(0, 4), pady=(0, 4))
-        ttk.Button(ss_cfg_card, text="Ubah...",
-                   command=self._ss_change_output).grid(
-            row=4, column=2, padx=(0, 14), pady=(0, 4))
-
-        # Format
-        tk.Label(ss_cfg_card, text="Format", bg=C_CARD, fg="#64748b",
-                 font=F_BODY).grid(row=5, column=0, sticky="w", padx=(14, 8), pady=(0, 12))
-        self.ss_format_var = tk.StringVar(value="PNG")
-        self.ss_format_combo = ttk.Combobox(
-            ss_cfg_card, textvariable=self.ss_format_var,
-            values=("PNG", "PDF"), state="readonly", width=8)
-        self.ss_format_combo.grid(row=5, column=1, sticky="w", padx=(0, 8), pady=(0, 12))
-
-        # ---- Card 2: Resto & Opsi ----
-        ss_ctl_card = self._card(ssview, "2. Resto & Opsi")
-        ss_ctl_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=(0, 8))
-        ss_ctl_card.columnconfigure(0, weight=1)
-
-        tk.Label(ss_ctl_card, text="Daftar Resto (satu per baris):",
-                 bg=C_CARD, fg="#475569", font=F_BODY, anchor="w"
-                 ).grid(row=1, column=0, sticky="ew", padx=14, pady=(6, 2))
-        ss_txt_wrap = tk.Frame(ss_ctl_card, bg=C_TERM_BG)
-        ss_txt_wrap.grid(row=2, column=0, sticky="nsew", padx=14, pady=(0, 6))
-        ss_txt_wrap.columnconfigure(0, weight=1)
-        ss_txt_wrap.rowconfigure(0, weight=1)
-        ss_ctl_card.rowconfigure(2, weight=1)
-        self.ss_restos_text = tk.Text(ss_txt_wrap, bg=C_TERM_BG, fg="#dbeafe",
-                                      insertbackground="white", relief="flat",
-                                      font=F_LOG, wrap="word", height=8, undo=True)
-        self.ss_restos_text.grid(row=0, column=0, sticky="nsew")
-        ss_txt_sb = ttk.Scrollbar(ss_txt_wrap, orient="vertical",
-                                  command=self.ss_restos_text.yview)
-        ss_txt_sb.grid(row=0, column=1, sticky="ns")
-        self.ss_restos_text.configure(yscrollcommand=ss_txt_sb.set)
-        self.ss_restos_text.bind("<MouseWheel>", self._ss_restos_wheel)
-        self.ss_restos_text.bind("<Button-4>", self._ss_restos_wheel)
-        self.ss_restos_text.bind("<Button-5>", self._ss_restos_wheel)
-
-        # V16 Optimizations frame
-        ss_opt = ttk.LabelFrame(ss_ctl_card, text="V16 Optimizations", padding=8)
-        ss_opt.grid(row=3, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.ss_opt_sequential = tk.BooleanVar(value=True)
-        self.ss_opt_reuse = tk.BooleanVar(value=True)
-        self.ss_opt_merge = tk.BooleanVar(value=True)
-        self.ss_opt_light = tk.BooleanVar(value=True)
-        self.ss_opt_force = tk.BooleanVar(value=True)
-        ss_row1 = tk.Frame(ss_opt, bg=C_CARD); ss_row1.pack(fill="x", pady=(0, 4))
-        ttk.Checkbutton(ss_row1, text="Sequential page nav",
-                       variable=self.ss_opt_sequential).pack(side="left", padx=(0, 12))
-        ttk.Checkbutton(ss_row1, text="Reuse stable screenshot",
-                       variable=self.ss_opt_reuse).pack(side="left", padx=(0, 12))
-        ttk.Checkbutton(ss_row1, text="Merge final stability check",
-                       variable=self.ss_opt_merge).pack(side="left")
-        ss_row2 = tk.Frame(ss_opt, bg=C_CARD); ss_row2.pack(fill="x")
-        ttk.Checkbutton(ss_row2, text="Light recovery (clear, no reload)",
-                       variable=self.ss_opt_light).pack(side="left", padx=(0, 12))
-        ttk.Checkbutton(ss_row2, text="Force-click Next Page fallback",
-                       variable=self.ss_opt_force).pack(side="left")
-
-        # Run/Stop buttons (v5.0: 'Buka Output' moved back here from Card 3 log
-        # button row (Card 3 dihapus); 'Log Proses' button added utk open popup
-        # log window. Mulai + Hentikan + Log Proses + Buka Output in one row.)
-        ss_run_btns = tk.Frame(ss_ctl_card, bg=C_CARD)
-        ss_run_btns.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 6))
-        self.ss_start_btn = ttk.Button(ss_run_btns, text="\u25b6  Mulai Screenshot",
-                                       style="Success.TButton",
-                                       command=self._start_ss)
-        self.ss_start_btn.pack(side="left", padx=(0, 8))
-        self.ss_stop_btn = ttk.Button(ss_run_btns, text="\u25a0  Hentikan",
-                                     style="Danger.TButton", state="disabled",
-                                     command=self._stop_ss)
-        self.ss_stop_btn.pack(side="left", padx=(0, 8))
-        ttk.Button(ss_run_btns, text="📋  Log Proses",
-                   command=self._show_ss_logwin).pack(side="left", padx=(0, 8))
-        ttk.Button(ss_run_btns, text="📂  Buka Output",
-                   command=self._ss_open_output).pack(side="left")
-
-        # Progress bar + counter
-        ss_prog = tk.Frame(ss_ctl_card, bg=C_CARD)
-        ss_prog.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 4))
-        ss_prog.columnconfigure(0, weight=1)
-        self.ss_progress = ttk.Progressbar(ss_prog, mode="determinate")
-        self.ss_progress.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.ss_counter_lbl = tk.Label(ss_prog, text="0 / 0", bg=C_CARD,
-                                       fg="#475569", font=F_BODY)
-        self.ss_counter_lbl.grid(row=0, column=1)
-
-        # Status label
-        self.ss_status_lbl = tk.Label(ss_ctl_card, text="Siap. (Playwright + Chromium wajib terpasang)",
-                                      justify="left", anchor="w", bg=C_INFO_BG,
-                                      fg="#334155", padx=12, pady=8, font=F_BODY)
-        self.ss_status_lbl.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 10))
-
-        # v5.0: Card 3 (Log Screenshot) DIHAPUS — diganti popup log window
-        # (SimpleLogPopup, buka via 'Log Proses' button di Card 2 atas, atau
-        # auto-open saat klik 'Mulai Screenshot'). Inline ss_text Text widget
-        # 0px invisible pada sebagian DPI/resolution combo — root cause gagal
-        # diperbaiki oleh v4.17/v4.18/v4.19 (pack/grid/minsize — none worked
-        # reliably). Popup window (tk.Toplevel) selalu visible independent of
-        # tab grid layout. Lihat _ensure_ss_logwin + _show_ss_logwin +
-        # _drain_queue ss_log handler. 'Buka Output' button dipindah ke Card 2
-        # ss_run_btns (sebelumnya di Card 3 log button row).
-        #
-        # v4.17 'Test Log' button juga dihapus (sebelumnya di Card 3 log button
-        # row). Test functionality tersisa di method _ss_test_log (utk
-        # diagnostic jika dipanggil manual), tapi tidak ada UI button lagi —
-        # user verify popup via 'Log Proses' button +Mulai Screenshot run.
-
-        # ---- Inisialisasi indikator SS (auto-detect app.py + load config.json) ----
-        self._ss_detect_script()
-        self._ss_load_config()
 
     # ================= HELPERS =================
     def _db_tree_wheel(self, e):
@@ -1521,11 +1052,6 @@ class AutoImportApp(tk.Tk):
             self.tree.yview_scroll(steps, "units")
 
     def _sj_text_wheel(self, e):
-        # v5.0: NOTE — this method name is misleading. It scrolls sj_kodes_text
-        # (the INPUT box in Card 1, NOT the log). The log Text widget (sj_text)
-        # was removed in v5.0 — its wheel handler was _sj_log_wheel (also removed).
-        # KEPT here because sj_kodes_text input box still binds to it (lines in
-        # Card 1 sj_in_card block). Removing this would break input box scroll.
         steps = _wheel_steps(e)
         if steps:
             try:
@@ -1594,14 +1120,6 @@ class AutoImportApp(tk.Tk):
     def _detect_dl_folder(self):
         app_dir = os.path.dirname(os.path.abspath(__file__))
         parent = os.path.dirname(app_dir)
-        # v5.0: substring match — folder mungkin bernama '1. Download Draft IA'
-        # (prefixed dgn angka urutan) atau varian lain. Sebelumnya (v4.x)
-        # pakai exact-name match terhadap DL_FOLDER_NAME='Download Draft IA' ->
-        # GAGAL karena folder sebenarnya bernama '1. Download Draft IA'.
-        # Sekarang scan parent ATAU app_dir utk folder yg namanya mengandung
-        # substring 'Download Draft IA' (case-sensitive — match exactly as in
-        # DL_FOLDER_NAME). Exact-name match tetap dicoba dulu (utk kompatibilitas
-        # backward bila folder tanpa prefix).
         cands = []
         for base in (parent, app_dir):
             cands.append(os.path.join(base, DL_FOLDER_NAME))  # exact-name fallback
@@ -1639,10 +1157,6 @@ class AutoImportApp(tk.Tk):
             messagebox.showwarning(APP_TITLE, f"Tidak bisa membuka folder unduhan:\n{e}", parent=self)
 
     # ================= LOG DOWNLOAD =================
-    # v5.0: _dl_log_line append directly ke popup (main-thread only — called
-    # from _start_download + _drain_queue dl_done/dl_error handlers, semuanya
-    # main thread). Worker thread (_dl_worker) pakai ui_queue.put(('dl_log',
-    # line)) -> _drain_queue routes ke popup.append (handler dl_log).
     def _dl_log_line(self, line):
         """Append line to DL log popup (main-thread only — direct append)."""
         self._ensure_dl_logwin().append(line)
@@ -1650,7 +1164,7 @@ class AutoImportApp(tk.Tk):
     def _dl_clear(self):
         self._ensure_dl_logwin().clear()
 
-    # ================= DOWNLOAD SJ GIS (v4.11) =================
+    # ================= DOWNLOAD SJ GIS =================
     def _sj_detect_script(self):
         """Auto-detect download_sj_gis.py path: ../3. Download SJ GIS/ relative to this file."""
         base = os.path.dirname(os.path.abspath(__file__))
@@ -1672,14 +1186,8 @@ class AutoImportApp(tk.Tk):
         return False
 
     def _sj_apply_debug_port(self, port, persist=True):
-        """v5.5: SATU SUMBER KEBENARAN port debug Chrome. Setiap kali port
-        berubah (dimuat dari settings / ketemu Chrome hidup di port lain /
-        auto-switch karena 9222 dipakai proses lain), panggil ini — sinkron ke:
-          - self.sj_debug_port (label & pre-check UI)
-          - os.environ['IA_DEBUG_PORT'] (SEMUA subprocess UI mewarisi env:
-            download_sj_gis.py / unduh_xls_loop.py / filter_pembuat_data.py)
-          - bot.DEBUG_PORT (tab Otomasi, dipakai in-process)
-          - ui_settings.json (persist, supaya run berikutnya langsung benar)"""
+        """Sinkronkan port debug Chrome ke label UI, env IA_DEBUG_PORT
+        (diwarisi semua subprocess), bot.DEBUG_PORT, dan ui_settings.json."""
         try:
             self.sj_debug_port = int(port)
         except Exception:
@@ -1698,11 +1206,8 @@ class AutoImportApp(tk.Tk):
                 pass
 
     def _sj_check_chrome(self):
-        """Check Chrome DevTools — HONEST + MULTI-PORT (v5.5): cek port
-        tersimpan dulu, lalu semua kandidat (9222/9223/9224/9225). Chrome
-        hidup di port mana pun tetap terdeteksi. Port kebuka saja TIDAK cukup:
-        Chrome harus menjawab /json/version (proses lain di port debug =
-        penyebab klasik 'chrome not reachable' mengejut)."""
+        """Cek Chrome DevTools di port tersimpan + semua port kandidat.
+        Chrome harus menjawab /json/version (bukan sekadar port terbuka)."""
         ports = []
         for p in [getattr(self, "sj_debug_port", None)] + list(DEBUG_PORT_CANDIDATES):
             if p and p not in ports:
@@ -1721,27 +1226,17 @@ class AutoImportApp(tk.Tk):
         return False
 
     def _sj_launch_chrome(self):
-        """Launch Chrome debug — ROBUST + HONEST + AUTO-PORT (v5.5).
-        ROOT CAUSE 'Chrome 9222 tidak terdeteksi padahal Chrome kebuka':
-        Chrome TIDAK PERNAH error kalau gagal bind port debug — jendela tetap
-        terbuka normal tapi DevTools tidak pernah aktif (port dipakai proses
-        lain / diblokir policy perusahaan). Urutan baru:
-          1. DevTools sudah hidup (port mana pun)? → tidak relaunch.
-          2. DIAGNOSIS jujur: netstat+tasklist → log proses apa + PID yang
-             duduk di tiap kandidat port (menjawab 'deep ada apa di 9222').
-          3. Tutup chrome.exe debug lama (profil sama tanpa port = launch baru
-             diteruskan ke instance lama → port tidak pernah aktif).
-          4. Pilih port BEBAS pertama (9222→9225); 9222 dipakai proses lain →
-             otomatis pindah port + log jelas.
-          5. Launch + poll /json/version 30s di port terpilih; gagal = [FAIL]
-             lengkap: pemilik port + reg query (policy) + perintah manual."""
+        """Launch Chrome debug dengan port otomatis (9222-9225):
+          1. Jika DevTools sudah aktif, tidak relaunch (session login aman).
+          2. Tutup dulu instance Chrome debug lama tanpa port.
+          3. Pilih port bebas pertama.
+          4. Launch + tunggu /json/version maks 30 detik."""
         # 1) Sudah hidup di port mana pun? Jangan relaunch (session login aman).
         if self._sj_check_chrome():
             self._sj_log_line(f"[OK] Chrome debug sudah aktif di port {self.sj_debug_port} — tidak diluncurkan ulang.")
             self.sj_status_lbl.configure(text=f"Chrome {self.sj_debug_port} siap. Klik Mulai Download.")
             return
-        # 2) DIAGNOSIS jujur — siapa yang duduk di kandidat port? Ini jawaban
-        #    'deep ada apa': nama proses + PID ditampilkan apa adanya.
+        # 2) Diagnosa: proses + PID mana yang duduk di kandidat port.
         for p in DEBUG_PORT_CANDIDATES:
             owner = port_owner(p)
             if owner:
@@ -1757,7 +1252,7 @@ class AutoImportApp(tk.Tk):
                  "Where-Object { $_.CommandLine -like '*ChromeDebugProfile*' -or "
                  "$_.CommandLine -like '*ChromeDebug_Accurate*' } | "
                  "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
-                capture_output=True, timeout=15)
+                capture_output=True, timeout=15, creationflags=_NO_WINDOW)
             time.sleep(1)
         except Exception as e:
             self._sj_log_line(f"[WARNING] Gagal menutup Chrome lama: {e}")
@@ -1832,25 +1327,18 @@ class AutoImportApp(tk.Tk):
                         return
                     last_err = info
                     time.sleep(1)
-                # FAIL — diagnosis lengkap & jujur (bukan 'coba lagi' tanpa arah).
+                # FAIL — tampilkan langkah perbaikan yang konkret.
                 owner = port_owner(chosen)
                 owner_msg = (f"yang duduk di port {chosen}: {owner[1]} (PID {owner[0]})"
                              if owner else "tidak ada yang listen di port itu (Chrome gagal bind / tidak jalan)")
                 self._sj_log_line(
-                    f"[FAIL] Chrome TIDAK menjawab http://127.0.0.1:{chosen}/json/version "
+                    f"[FAIL] Chrome tidak menjawab http://127.0.0.1:{chosen}/json/version "
                     f"dalam 30 detik ({last_err}); {owner_msg}.\n"
-                    f"  → Cek manual: buka http://127.0.0.1:{chosen}/json/version di browser "
-                    "(harus tampil JSON berisi \"Chrome/...\").\n"
-                    "  → Kalau Chrome kebuka tapi JSON tidak muncul:\n"
-                    "     (1) tutup SEMUA Chrome (Task Manager → end task chrome.exe), "
-                    "klik 'Buka Chrome Debug' lagi;\n"
-                    "     (2) cek policy yang memblokir remote debugging (laptop kantor sering "
-                    "memasang ini) — jalankan di CMD:\n"
-                    "       reg query HKLM\\SOFTWARE\\Policies\\Google\\Chrome /v DevToolsRemoteDebuggingAllowed\n"
-                    "     kalau nilainya 0 → debugging DIBLOKIR IT/admin — itu sebabnya port "
-                    "tidak pernah aktif;\n"
-                    "     (3) jalankan manual dan lihat error Chrome langsung:\n"
-                    f"       chrome.exe --remote-debugging-port={chosen} --user-data-dir=\"C:\\ChromeDebugProfile\"")
+                    f"  1. Tutup semua Chrome (Task Manager), lalu klik 'Buka Chrome Debug' lagi.\n"
+                    "  2. Jika dikunci policy kantor, cek:\n"
+                    "     reg query HKLM\\SOFTWARE\\Policies\\Google\\Chrome /v DevToolsRemoteDebuggingAllowed\n"
+                    f"  3. Atau jalankan manual:\n"
+                    f"     chrome.exe --remote-debugging-port={chosen} --user-data-dir=\"C:\\ChromeDebugProfile\"")
                 self.sj_status_lbl.configure(text=f"Chrome {chosen} GAGAL — lihat log proses.")
                 self.sj_chrome_lbl.configure(text=f"Chrome {chosen}: ✗ gagal", fg="#dc2626")
             threading.Thread(target=_wait_devtools, daemon=True).start()
@@ -1873,7 +1361,6 @@ class AutoImportApp(tk.Tk):
             messagebox.showwarning(APP_TITLE, f"Tidak bisa membuka folder unduhan:\n{e}", parent=self)
 
     def _sj_clear(self):
-        # v5.0: clear popup log window (replaces sj_text inline Text deletion).
         self._ensure_sj_logwin().clear()
 
     def _sj_log_line(self, line):
@@ -1890,7 +1377,7 @@ class AutoImportApp(tk.Tk):
         self.sj_count_lbl.configure(text=f"{len(valid)} kode terdeteksi")
         self.sj_kodes = valid
 
-    # ================= PEMINDAHAN DOKUMEN → FOLDER INDUK (v5.7) =================
+    # ================= PEMINDAHAN DOKUMEN → FOLDER INDUK =================
     def _sj_short_path(self, p, maxlen=46):
         """Path pendek utk label sempit: …<ekor path> (full tetap di log)."""
         if not p:
@@ -1935,7 +1422,7 @@ class AutoImportApp(tk.Tk):
         self._sj_log_line(f"[INFO] Folder sumber disimpan: {self.sj_doc_src}")
 
     def _start_sj_move(self):
-        """Validasi → konfirmasi (jujur: hitung dulu file yang match) → thread."""
+        """Validasi → konfirmasi (hitung dulu file yang match) → thread."""
         if getattr(self, "sj_moving", False):
             return
         induk = getattr(self, "sj_doc_induk", "")
@@ -1973,14 +1460,13 @@ class AutoImportApp(tk.Tk):
         self.sj_moving = True
         self.sj_move_btn.configure(state="disabled")
         self._ensure_sj_logwin()
-        self._sj_log_line(f"──── Pindah ke Folder Induk: {len(valid)} file (v5.8 trace) ────")
+        self._sj_log_line(f"──── Pindah ke Folder Induk: {len(valid)} file ────")
         threading.Thread(target=self._sj_move_worker, args=(src, induk),
                          daemon=True).start()
 
     def _sj_move_worker(self, src, induk):
-        """v5.8: full trace + RIWAYAT section + history file. Jalan di thread.
-        UI update via ui_queue ('sj_move_done') — TIDAK menyentuh widget dari
-        thread."""
+        """Pindahkan file di thread; UI update via ui_queue ('sj_move_done').
+        Tidak menyentuh widget dari thread."""
         started_at = datetime.now()
         res = sj_move_documents(src, induk, self._sj_log_line)
         # RIWAYAT SECTION — tabel NO | STATUS | FILENAME | PATH TUJUAN
@@ -2016,7 +1502,7 @@ class AutoImportApp(tk.Tk):
             self._sj_log_line("[WARNING] Gagal menulis file riwayat ke disk.")
         self.ui_queue.put(("sj_move_done", summary))
 
-    # ================= KODE GAGAL CARD (v4.13) =================
+    # ================= KODE GAGAL CARD =================
     def _sj_set_failed_kodes(self, kodes_list):
         """Populate the 'Kode Gagal' card with failed kodes.
 
@@ -2109,13 +1595,9 @@ class AutoImportApp(tk.Tk):
             p = getattr(self, "sj_debug_port", 9222)
             messagebox.showwarning(
                 APP_TITLE,
-                f"Chrome debugging TIDAK menjawab http://127.0.0.1:{p}/json/version.\n"
-                "(cek jujur v5.5 — port kebuka saja tidak cukup, Chrome harus\n"
-                " benar-benar merespon DevTools.)\n\n"
-                "Klik tombol 'Buka Chrome Debug' — tombol sekarang: menutup dulu\n"
-                "instance Chrome lama tanpa port, MENDIAGNOSIS siapa pemilik\n"
-                "port (netstat), dan OTOMATIS pindah ke port bebas lain\n"
-                "kalau 9222 dipakai proses lain.\n\n"
+                f"Chrome debug belum aktif (port {p} tidak merespon DevTools).\n\n"
+                "Klik 'Buka Chrome Debug' terlebih dahulu, login ke Accurate,\n"
+                "lalu coba lagi.\n\n"
                 "Atau jalankan manual:\n"
                 f"  chrome.exe --remote-debugging-port={p} "
                 "--user-data-dir=\"C:\\ChromeDebugProfile\"",
@@ -2131,10 +1613,7 @@ class AutoImportApp(tk.Tk):
         self.sj_progress["maximum"] = max(len(self.sj_kodes), 1)
         self.sj_counter_lbl.configure(text=f"0 / {len(self.sj_kodes)}")
         self.sj_status_lbl.configure(text=f"Berjalan — {len(self.sj_kodes)} kode")
-        # v4.13: clear previous failed list (a new run replaces last run's
-        # failures; populated again when worker parses SJ_RESULT_FAIL marker).
         self._sj_set_failed_kodes([])
-        # v5.0: auto-open popup log window + clear (replace inline sj_text).
         self._ensure_sj_logwin().clear()
         self._ensure_sj_logwin().show()
         self._sj_log_line(f"===== Mulai Download SJ GIS: {len(self.sj_kodes)} kode =====")
@@ -2164,7 +1643,7 @@ class AutoImportApp(tk.Tk):
         env = {**os.environ,
                "SJ_GIS_KODES": kodes_str,
                "IA_UI_MODE": "1",
-               "IA_DEBUG_PORT": str(getattr(self, "sj_debug_port", 9222)),  # v5.5: port aktual (auto-switch)
+               "IA_DEBUG_PORT": str(getattr(self, "sj_debug_port", 9222)),
                "PYTHONIOENCODING": "utf-8"}
         try:
             proc = subprocess.Popen(
@@ -2172,7 +1651,7 @@ class AutoImportApp(tk.Tk):
                 cwd=os.path.dirname(self.sj_script_path),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", bufsize=1,
-                env=env,
+                env=env, creationflags=_NO_WINDOW,
             )
         except Exception as e:
             self.ui_queue.put(("sj_log", f"[ERROR] Gagal menjalankan: {e}"))
@@ -2191,12 +1670,6 @@ class AutoImportApp(tk.Tk):
                 cur = int(m.group(1))
                 tot = int(m.group(2))
                 self.ui_queue.put(("sj_progress", (cur, tot)))
-            # v4.13: parse machine-readable marker lines emitted by
-            # download_sj_gis.py v8.13 at the end of main():
-            #   'SJ_RESULT_OK: IT.2026.09.19805'
-            #   'SJ_RESULT_FAIL: IT.2026.09.20451, IT.2026.09.20447'
-            # Empty payload after the colon = none (e.g. 'SJ_RESULT_FAIL: ').
-            # Only SJ_RESULT_FAIL is consumed by the UI (to populate Card 4).
             if line.startswith("SJ_RESULT_FAIL:"):
                 fail_str = line[len("SJ_RESULT_FAIL:"):].strip()
                 if fail_str:
@@ -2205,11 +1678,9 @@ class AutoImportApp(tk.Tk):
                     failed = []
                 self.ui_queue.put(("sj_failed", failed))
             # parse [DONE] / [OK] / [FAIL] / [ERROR]
-            # v5.2: detect new professional format (✅ Selesai / ❌) in addition
-            # to legacy markers ([DONE] / [OK] / [FAIL] / [ERROR]).
-            if "[DONE]" in line or "✅ Selesai" in line or " [OK] " in line or line.strip().endswith("[OK]"):
+            if "[DONE]" in line or " [OK] " in line or line.strip().endswith("[OK]"):
                 self.ui_queue.put(("sj_ok", line))
-            elif "[FAIL]" in line or "[ERROR]" in line or "❌" in line:
+            elif "[FAIL]" in line or "[ERROR]" in line:
                 self.ui_queue.put(("sj_fail", line))
         proc.wait()
         self.ui_queue.put(("sj_done", (None, total)))
@@ -2218,21 +1689,19 @@ class AutoImportApp(tk.Tk):
         """Save last kodes + port debug ke ui_settings.json (merge)."""
         data = load_settings()
         data["sj_kodes"] = ", ".join(self.sj_kodes)
-        data["sj_debug_port"] = getattr(self, "sj_debug_port", 9222)  # v5.5
-        data["sj_doc_induk"] = getattr(self, "sj_doc_induk", "")    # v5.7
-        data["sj_doc_src"] = getattr(self, "sj_doc_src", "")          # v5.7
+        data["sj_debug_port"] = getattr(self, "sj_debug_port", 9222)
+        data["sj_doc_induk"] = getattr(self, "sj_doc_induk", "")
+        data["sj_doc_src"] = getattr(self, "sj_doc_src", "")
         if not save_settings(data):
             self.log("Gagal menyimpan sj_kodes ke ui_settings.json.", "WARN")
 
     def _load_sj_settings(self):
-        """Load last kodes + port debug + path pemindahan dokumen (v5.7)."""
+        """Load kodes + port debug + path pemindahan dokumen tersimpan."""
         data = load_settings()
-        # v5.5: port debug tersimpan (hasil auto-switch run terakhir).
         try:
             self.sj_debug_port = int(data.get("sj_debug_port") or 9222)
         except Exception:
             self.sj_debug_port = 9222
-        # v5.7: path pemindahan dokumen (kosong = belum pernah diset).
         self.sj_doc_induk = (data.get("sj_doc_induk") or "").strip()
         self.sj_doc_src = (data.get("sj_doc_src") or "").strip()
         if hasattr(self, "sj_doc_induk_lbl"):
@@ -2242,283 +1711,6 @@ class AutoImportApp(tk.Tk):
             self.sj_kodes_text.delete("1.0", "end")
             self.sj_kodes_text.insert("1.0", kodes)
             self._sj_count_kodes()
-
-    # ================= SCREEN SHOT POWER BI (v4.14) =================
-    def _ss_detect_script(self):
-        """Auto-detect app.py path: ../4. Screen Shot Power BI/ relative to this file.
-
-        Returns True if app.py is found, False otherwise. Sets self.ss_script_path.
-        """
-        base = os.path.dirname(os.path.abspath(__file__))
-        candidates = [
-            os.path.join(base, "..", "4. Screen Shot Power BI", "app.py"),
-            os.path.join(base, "4. Screen Shot Power BI", "app.py"),
-            os.path.join(base, "app.py"),
-        ]
-        for c in candidates:
-            c = os.path.normpath(c)
-            if os.path.isfile(c):
-                self.ss_script_path = c
-                return True
-        self.ss_script_path = None
-        return False
-
-    def _ss_load_config(self):
-        """Load config.json from app.py folder, populate form fields.
-
-        Called at end of _build_ui() after _ss_detect_script(). If script not
-        detected, leaves form fields at their defaults (empty / 'PNG').
-        """
-        if not self.ss_script_path:
-            # leave defaults; user can fill manually
-            self.ss_format_var.set("PNG")
-            self.ss_output_var.set("")
-            return
-        cfg_path = os.path.join(os.path.dirname(self.ss_script_path), "config.json")
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception as e:
-            self._ss_log_line(f"[WARNING] Gagal load config.json: {e}")
-            return
-        self.ss_url_var.set(cfg.get("powerbi_url", ""))
-        self.ss_pages_var.set(cfg.get("page", "19,20,21,22"))
-        # output_dir default = folder 'output' di sebelah app.py
-        default_out = os.path.join(os.path.dirname(self.ss_script_path), "output")
-        self.ss_output_var.set(cfg.get("output_dir", default_out) or default_out)
-        self.ss_format_var.set(str(cfg.get("output_format", "PNG")).upper())
-        self.ss_restos_text.delete("1.0", "end")
-        self.ss_restos_text.insert("1.0", cfg.get("restos", "4217\nDPKLIM\nMTR\nBSD"))
-        self.ss_opt_sequential.set(bool(cfg.get("opt_sequential_page_nav", True)))
-        self.ss_opt_reuse.set(bool(cfg.get("opt_reuse_stable_screenshot", True)))
-        self.ss_opt_merge.set(bool(cfg.get("opt_merge_final_stability", True)))
-        self.ss_opt_light.set(bool(cfg.get("opt_light_recovery", True)))
-        self.ss_opt_force.set(bool(cfg.get("opt_force_click_next_page", True)))
-
-    def _ss_save_config(self):
-        """Save form values to config.json (in app.py folder) before running.
-
-        Merges with existing keys (preserves viewport / timing / etc).
-        """
-        if not self.ss_script_path:
-            return
-        cfg_path = os.path.join(os.path.dirname(self.ss_script_path), "config.json")
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception:
-            cfg = {}
-        cfg["powerbi_url"] = self.ss_url_var.get().strip()
-        cfg["page"] = self.ss_pages_var.get().strip()
-        cfg["output_dir"] = self.ss_output_var.get().strip()
-        cfg["output_format"] = self.ss_format_var.get().strip().upper()
-        cfg["restos"] = self.ss_restos_text.get("1.0", "end").strip()
-        cfg["opt_sequential_page_nav"] = bool(self.ss_opt_sequential.get())
-        cfg["opt_reuse_stable_screenshot"] = bool(self.ss_opt_reuse.get())
-        cfg["opt_merge_final_stability"] = bool(self.ss_opt_merge.get())
-        cfg["opt_light_recovery"] = bool(self.ss_opt_light.get())
-        cfg["opt_force_click_next_page"] = bool(self.ss_opt_force.get())
-        try:
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            self._ss_log_line(f"[WARNING] Gagal simpan config.json: {e}")
-
-    def _ss_change_output(self):
-        """Browse for output folder."""
-        initial = self.ss_output_var.get().strip()
-        if not initial or not os.path.isdir(initial):
-            initial = (os.path.dirname(self.ss_script_path)
-                       if self.ss_script_path else os.getcwd())
-        folder = filedialog.askdirectory(
-            title="Pilih folder output", initialdir=initial)
-        if folder:
-            self.ss_output_var.set(folder)
-
-    def _ss_open_output(self):
-        """Open output folder in OS file explorer. Creates folder if not exists."""
-        folder = self.ss_output_var.get().strip()
-        if not folder:
-            messagebox.showwarning(APP_TITLE, "Folder output belum diatur.", parent=self)
-            return
-        if not os.path.isdir(folder):
-            try:
-                os.makedirs(folder, exist_ok=True)
-            except Exception as e:
-                messagebox.showwarning(APP_TITLE, f"Tidak bisa membuat folder output:\n{folder}\n{e}", parent=self)
-                return
-        try:
-            if sys.platform == "win32":
-                try:
-                    os.startfile(folder)
-                except Exception:
-                    subprocess.Popen(["explorer", folder])
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", folder])
-            else:
-                subprocess.Popen(["xdg-open", folder])
-        except Exception:
-            pass
-
-    def _ss_clear(self):
-        # v5.0: clear popup log window (replaces ss_text inline Text deletion).
-        self._ensure_ss_logwin().clear()
-
-    def _ss_log_line(self, line):
-        """Append a line to the SS log popup (thread-safe via ui_queue ->
-        _drain_queue ss_log handler -> popup.append)."""
-        self.ui_queue.put(("ss_log", line))
-
-    def _ss_test_log(self):
-        """Test: push 8 dummy lines to verify the SS log popup works.
-
-        v5.0: 'Test Log' button dihapus dari UI (sebelumnya di Card 3 log
-        button row). Method ini dipertahankan utk diagnostic manual (call via
-        console/script). Routes directly ke popup (bukan via ui_queue) utk
-        immediate feedback. show()+clear() utk mulai fresh.
-        """
-        win = self._ensure_ss_logwin()
-        win.show()
-        win.clear()
-        win.append("===== TEST LOG: verifikasi widget log =====")
-        for i in range(1, 6):
-            win.append(
-                f"[TEST {i}/5] Log widget test line - jika ini keliatan, log jalan.")
-        win.append(
-            "[TEST] Jika 6 baris di atas keliatan, masalahnya di subprocess (app.py --cli).")
-        win.append(
-            "[TEST] Kalau nggak keliatan, masalahnya di ss_logwin popup atau _drain_queue.")
-
-    def _ss_restos_wheel(self, e):
-        steps = _wheel_steps(e)
-        if steps:
-            try:
-                self.ss_restos_text.yview_scroll(steps, "units")
-            except Exception:
-                pass
-
-    # v5.0: _ss_text_wheel DIHAPUS — scrolled ss_text inline log widget yang
-    # sudah dihapus (Card 3 removed). Wheel scroll utk popup Text widget
-    # sudah ditangani oleh lambda binding di SimpleLogPopup.__init__.
-
-    def _start_ss(self):
-        """Validate form + save config + launch `app.py --cli` subprocess."""
-        if self.ss_running:
-            return
-        if not self._ss_detect_script():
-            messagebox.showwarning(
-                APP_TITLE,
-                "app.py tidak ditemukan di folder '4. Screen Shot Power BI'.\n"
-                "Pastikan folder berdampingan dengan '2. Import IA'.",
-                parent=self)
-            return
-        if not self.ss_url_var.get().strip():
-            messagebox.showwarning(APP_TITLE, "Power BI URL belum diisi.", parent=self)
-            return
-        if not self.ss_pages_var.get().strip():
-            messagebox.showwarning(
-                APP_TITLE, "Pages belum diisi (mis. 19,20,21,22).", parent=self)
-            return
-        restos = [r.strip() for r in self.ss_restos_text.get("1.0", "end").splitlines()
-                  if r.strip()]
-        if not restos:
-            messagebox.showwarning(APP_TITLE, "Daftar resto masih kosong.", parent=self)
-            return
-        # save config.json before launching (so subprocess reads latest values)
-        self._ss_save_config()
-        self.ss_running = True
-        self.ss_stop.clear()
-        self.ss_start_btn.configure(state="disabled")
-        self.ss_stop_btn.configure(state="normal")
-        self.ss_progress["value"] = 0
-        self.ss_progress["maximum"] = 1
-        self.ss_counter_lbl.configure(text="0 / 0")
-        self.ss_status_lbl.configure(
-            text=f"Berjalan — {len(restos)} resto × pages {self.ss_pages_var.get()}")
-        # v5.0: auto-open popup log window + clear (replace inline ss_text).
-        self._ensure_ss_logwin().clear()
-        self._ensure_ss_logwin().show()
-        self._ss_log_line(
-            f"===== Mulai Screen Shot Power BI: pages={self.ss_pages_var.get()} "
-            f"| resto={len(restos)} =====")
-        threading.Thread(target=self._ss_worker, daemon=True).start()
-
-    def _stop_ss(self):
-        """Request stop: set threading.Event + terminate subprocess gracefully."""
-        if not self.ss_running:
-            return
-        self.ss_stop.set()
-        self.ss_stop_btn.configure(state="disabled")
-        self.ss_status_lbl.configure(text="Menghentikan...")
-        proc = self.ss_proc
-
-        def _graceful():
-            try:
-                if proc is not None and proc.poll() is None:
-                    proc.terminate()
-            except Exception:
-                pass
-        threading.Thread(target=_graceful, daemon=True).start()
-
-    def _ss_worker(self):
-        """Run app.py --cli as subprocess, read stdout, push to ui_queue.
-
-        Parses machine-readable markers emitted by run_cli() in app.py:
-          'PROGRESS: <cur>/<total> <label>' -> ('ss_progress', (cur, tot, label))
-          'DONE: success=<N> failed=<N>'    -> ('ss_done', (success, failed))
-          any other line                    -> ('ss_log', line)
-        """
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-        # Track whether app.py emitted a DONE marker so we can detect crashes.
-        self._ss_done_seen = False
-        try:
-            proc = subprocess.Popen(
-                [sys.executable, self.ss_script_path, "--cli"],
-                cwd=os.path.dirname(self.ss_script_path),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", bufsize=1,
-                env=env,
-            )
-        except Exception as e:
-            self.ui_queue.put(("ss_log", f"[ERROR] Gagal menjalankan app.py: {e}"))
-            self.ui_queue.put(("ss_done", (0, 0)))
-            return
-        self.ss_proc = proc
-        for line in proc.stdout:
-            line = line.rstrip("\r\n")
-            self.ui_queue.put(("ss_log", line))
-            if line.startswith("PROGRESS:"):
-                m = re.search(r"PROGRESS:\s*(\d+)/(\d+)\s*(.*)", line)
-                if m:
-                    cur = int(m.group(1))
-                    tot = int(m.group(2))
-                    label = m.group(3)
-                    self.ui_queue.put(("ss_progress", (cur, tot, label)))
-            elif line.startswith("DONE:"):
-                m = re.search(r"DONE:\s*success=(\d+)\s*failed=(\d+)", line)
-                if m:
-                    success = int(m.group(1))
-                    failed = int(m.group(2))
-                    self._ss_done_seen = True
-                    self.ui_queue.put(("ss_done", (success, failed)))
-            # Check stop between lines (best-effort; subprocess terminate
-            # is the real stop mechanism in _stop_ss).
-            if self.ss_stop.is_set():
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
-                break
-        proc.wait()
-        exit_code = proc.returncode
-        # If process crashed (non-zero exit) and no DONE marker was seen,
-        # surface the failure in the log so the user sees the traceback.
-        if exit_code != 0 and not self._ss_done_seen:
-            self.ui_queue.put(("ss_log", f"[ERROR] app.py exited with code {exit_code}. Lihat log di atas untuk traceback."))
-        # Always emit a final ss_done (None, None) if no DONE marker was seen,
-        # so the UI re-enables the Start button.
-        self.ui_queue.put(("ss_done", (None, None)))
 
     def _parse_branches(self):
         raw = self.dl_branches_var.get()
@@ -2560,7 +1752,6 @@ class AutoImportApp(tk.Tk):
         self.dl_counter_lbl.configure(text="0 / 0")
         urutan = " -> ".join(s[1] for s in stages)
         self.dl_status_lbl.configure(text=f"Berjalan ({urutan}) — cabang: {self.dl_branches}")
-        # v5.0: auto-open popup log window + clear (replace inline dl_text).
         self._ensure_dl_logwin().clear()
         self._ensure_dl_logwin().show()
         self._dl_log_line(f"===== Pipeline: {urutan} | Cabang: {self.dl_branches} =====")
@@ -2594,7 +1785,7 @@ class AutoImportApp(tk.Tk):
     def _dl_worker(self, stages):
         final_success = final_fail = None
         overall_ok = True
-        unduh_code = None  # v5.9: exit code ASLI tahap [UNDUH]
+        unduh_code = None
         env = {**os.environ, "IA_UI_MODE": "1", "IA_FILTER_BRANCHES": self.dl_branches, "PYTHONIOENCODING": "utf-8"}
         for path, prefix in stages:
             self.ui_queue.put(("dl_log", f"{prefix} Menjalankan: {os.path.basename(path)}"))
@@ -2604,7 +1795,7 @@ class AutoImportApp(tk.Tk):
                     cwd=os.path.dirname(path),
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
-                    env=env,
+                    env=env, creationflags=_NO_WINDOW,
                 )
             except Exception as e:
                 self.ui_queue.put(("dl_error", f"Gagal menjalankan {os.path.basename(path)}: {e}"))
@@ -2642,11 +1833,6 @@ class AutoImportApp(tk.Tk):
             if prefix == "[FILTER]" and code != 0:
                 self.ui_queue.put(("dl_error", f"Tahap filter berhenti dengan kode {code}. Pipeline dihentikan."))
                 return
-            # v5.9: PROPAGASI exit code tahap [UNDUH]. Dulu 'dl_done' selalu
-            # kode 0 (overall_ok cuma false kalau user STOP) → log popup
-            # menampilkan 'SELESAI (kode 0) — OK 0, GAGAL 0' padahal script
-            # gagal total ('0 transaksi terbaca' exit 1). Sekarang kode yang
-            # ditampilkan = kode exit script unduh yang sebenarnya.
             if prefix == "[UNDUH]":
                 unduh_code = code
                 if code != 0:
@@ -2659,8 +1845,6 @@ class AutoImportApp(tk.Tk):
             succ = final_success
         if final_fail is not None:
             fail = final_fail
-        # v5.9: kalau tahap [UNDUH] exit != 0 tapi counter line tidak terparse,
-        # tampilkan minimal kode error yang jujur (bukan 'kode 0').
         done_code = unduh_code if unduh_code is not None else (0 if overall_ok else 1)
         self.ui_queue.put(("dl_done", done_code, succ, fail))
 
@@ -2688,11 +1872,7 @@ class AutoImportApp(tk.Tk):
     def _show_logwin(self):
         self._ensure_logwin().show()
 
-    # v5.0: popup log windows untuk DL, SJ, SS tabs. Lazy-init pattern sama
-    # seperti _ensure_logwin (Otomasi tab, ProcessLogWindow). Hidden by default
-    # (withdraw in __init__), shown via _show_*_logwin (button click) atau
-    # auto-open di _start_download/_start_sj_download/_start_ss. Reusable
-    # (withdraw on close, deiconify on show — NOT destroyed).
+    # Popup log windows (DL, SJ) — lazy-init, reusable.
     def _ensure_dl_logwin(self):
         if self.dl_logwin is None or not self.dl_logwin.winfo_exists():
             self.dl_logwin = SimpleLogPopup(self, "Log Download Draft IA")
@@ -2703,19 +1883,11 @@ class AutoImportApp(tk.Tk):
             self.sj_logwin = SimpleLogPopup(self, "Log Download SJ GIS")
         return self.sj_logwin
 
-    def _ensure_ss_logwin(self):
-        if self.ss_logwin is None or not self.ss_logwin.winfo_exists():
-            self.ss_logwin = SimpleLogPopup(self, "Log Screen Shot Power BI")
-        return self.ss_logwin
-
     def _show_dl_logwin(self):
         self._ensure_dl_logwin().show()
 
     def _show_sj_logwin(self):
         self._ensure_sj_logwin().show()
-
-    def _show_ss_logwin(self):
-        self._ensure_ss_logwin().show()
 
     def log(self, message, kind="INFO"):
         stamp = datetime.now().strftime("%H:%M:%S")
@@ -3009,8 +2181,6 @@ class AutoImportApp(tk.Tk):
                         self.logwin.set_step("TERJADI ERROR — lihat detail di log", "#f87171")
                     messagebox.showerror(APP_TITLE, item[1], parent=self)
                 elif a == "dl_log":
-                    # v5.0: route ke popup log window (replaces inline dl_text
-                    # which was 0px invisible).
                     self._ensure_dl_logwin().append(item[1])
                 elif a == "dl_progress":
                     self.dl_progress["maximum"] = max(item[2], 1)
@@ -3026,7 +2196,6 @@ class AutoImportApp(tk.Tk):
                     self.dl_skip_cb.configure(state="normal")
                     self._detect_dl_folder_state_only()
                     self.dl_status_lbl.configure(text=f"Selesai (kode {code}) — OK {succ}, GAGAL {fail}. Lihat log popup utk detail.")
-                    # v5.0: append 'Selesai' ke popup (replaces inline dl_text).
                     self._ensure_dl_logwin().append(f"===== SELESAI (kode {code}) — OK {succ}, GAGAL {fail} =====")
                 elif a == "dl_error":
                     self.dl_running = False
@@ -3035,15 +2204,11 @@ class AutoImportApp(tk.Tk):
                     self.dl_skip_cb.configure(state="normal")
                     self._detect_dl_folder_state_only()
                     self.dl_status_lbl.configure(text="Gagal. Lihat log popup.")
-                    # v5.0: append error ke popup (replaces inline dl_text).
                     self._ensure_dl_logwin().append(f"!!!!! {item[1]}")
-                # ---- Download SJ GIS (v4.11) ----
+                # ---- Download SJ GIS ----
                 elif a == "sj_log":
-                    # v5.0: route ke popup log window (replaces inline sj_text).
                     self._ensure_sj_logwin().append(item[1])
                 elif a == "sj_move_done":
-                    # v5.7: pemindahan dokumen selesai — aktifkan lagi tombol +
-                    # tampilkan ringkasan di status label.
                     self.sj_moving = False
                     self.sj_move_btn.configure(state="normal")
                     self.sj_status_lbl.configure(text=item[1])
@@ -3059,9 +2224,6 @@ class AutoImportApp(tk.Tk):
                     # optional: bisa color-code baris log merah; dikosongkan utk sekarang
                     pass
                 elif a == "sj_failed":
-                    # v4.13: payload = list of failed kode strings (diparse dari
-                    # marker 'SJ_RESULT_FAIL:' line oleh _sj_worker). Populate
-                    # Card 4 'Kode Gagal'. Empty list -> placeholder text.
                     failed_list = item[1]
                     self._sj_set_failed_kodes(failed_list)
                 elif a == "sj_done":
@@ -3071,36 +2233,7 @@ class AutoImportApp(tk.Tk):
                     self.sj_stop_btn.configure(state="disabled")
                     self.sj_progress["value"] = total if total else 0
                     self.sj_status_lbl.configure(text="Selesai — lihat log popup untuk detail")
-                    # v5.0: append 'Selesai' ke popup (replaces inline sj_text).
                     self._ensure_sj_logwin().append("===== Selesai =====")
-                # ---- Screen Shot Power BI (v4.14) ----
-                elif a == "ss_log":
-                    # v5.0: route ke popup log window (replaces inline ss_text).
-                    self._ensure_ss_logwin().append(item[1])
-                elif a == "ss_progress":
-                    cur, tot, label = item[1]
-                    self.ss_progress["maximum"] = max(tot, 1)
-                    self.ss_progress["value"] = cur
-                    self.ss_counter_lbl.configure(text=f"{cur} / {tot}")
-                    self.ss_status_lbl.configure(text=f"{cur}/{tot} — {label}")
-                elif a == "ss_done":
-                    success, failed = item[1]
-                    self.ss_running = False
-                    self.ss_start_btn.configure(state="normal")
-                    self.ss_stop_btn.configure(state="disabled")
-                    if success is not None:
-                        self.ss_status_lbl.configure(
-                            text=f"Selesai — {success} berhasil, {failed} gagal. Lihat log popup.")
-                        # v5.0: append 'Selesai' ke popup (replaces inline ss_text).
-                        self._ensure_ss_logwin().append(
-                            f"===== Selesai: {success} berhasil, {failed} gagal =====")
-                    else:
-                        # No DONE marker seen (subprocess terminated early or
-                        # crashed without emitting DONE). Show 'Dihentikan'.
-                        self.ss_status_lbl.configure(text="Dihentikan")
-                        # v5.0: surface di popup juga (supaya user tau kenapa
-                        # ga ada 'Selesai' line).
-                        self._ensure_ss_logwin().append("===== Dihentikan =====")
         except queue.Empty:
             pass
         self.after(100, self._drain_queue)
@@ -3121,7 +2254,6 @@ class AutoImportApp(tk.Tk):
         self.stop_requested.set()
         self.dl_stop.set()
         self.sj_stop.set()
-        self.ss_stop.set()
         try:
             if self.dl_proc is not None and self.dl_proc.poll() is None:
                 self.dl_proc.terminate()
@@ -3132,15 +2264,7 @@ class AutoImportApp(tk.Tk):
                 self.sj_proc.terminate()
         except Exception:
             pass
-        try:
-            if self.ss_proc is not None and self.ss_proc.poll() is None:
-                self.ss_proc.terminate()
-        except Exception:
-            pass
-        # v5.0: destroy popup log windows (DL, SJ, SS). Reusable popups withdraw
-        # on hide() — but on app close, destroy them so tidak ada dangling
-        # Toplevel references after main Tk window destroyed.
-        for win in (self.dl_logwin, self.sj_logwin, self.ss_logwin):
+        for win in (self.dl_logwin, self.sj_logwin):
             try:
                 if win is not None and win.winfo_exists():
                     win.destroy()
@@ -3205,10 +2329,6 @@ class AutoImportApp(tk.Tk):
             self.log("Permintaan berhenti dikirim.", "WARN")
 
     def _run_worker(self):
-        # v5.4: selenium di-import LOKAL di sini (bukan di level atas file) —
-        # import selenium itu BERAT (2-10 detik cold start Windows); UI harus
-        # muncul cepat saat MULAI.bat dijalankan. Ini satu-satunya pemakai
-        # webdriver/Options di ui_app.py.
         from selenium import webdriver
         from selenium.webdriver.chrome.options import Options
         driver = None
@@ -3300,8 +2420,10 @@ class AutoImportApp(tk.Tk):
                 except Exception:
                     pass
 
-
 if __name__ == "__main__":
-    print(f"=== {APP_TITLE} — ui_app.py v5.7 (pasangan accurate_bot.py v4.12) ===")
+    try:
+        print(f"=== {APP_TITLE} — ui_app.py v6.0 (pasangan accurate_bot.py v4.12) ===")
+    except Exception:
+        pass
     app = AutoImportApp()
     app.mainloop()

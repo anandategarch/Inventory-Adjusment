@@ -1,54 +1,18 @@
 """
-unduh_xls_loop.py  (v7.4 - FIX 0 TRANSAKSI + REFRESH FAIL)
-v7.4: FIX LOG 13:54 — "0 transaksi terbaca" + "no such element: btnRefresh /
-  btnToggleList". Akar masalah GANDA (bukan satu):
-  1) find_list_frame lama cuma scan window handle AKTIF + iframe LEVEL-1.
-     Kalau tab aktif Chrome bukan tab Accurate (multi-tab: sisa filter /
-     print preview / tab lain) ATAU grid nested lebih dalam (Accurate membungkus
-     list page dalam iframe bertingkat) → grid TIDAK PERNYA ketemu → 0 transaksi.
-     filter_pembuat_data.py (modul yang JALAN) punya find_list_tab() iterasi
-     SEMUA window handle — modul unduh tidak punya. Sekarang diberikan.
-  2) hard_reset_list mencari tombol refresh via driver.find_element() yang
-     cuma scan frame AKTIF (top document). Tombol btnRefresh/btnToggleList di
-     Accurate hidup DI DALAM iframe list page — bukti: accurate_bot.py (modul 2,
-     proven) harus pakai JS findByName() yang RECURSING ke iframe buat ketemu
-     button[name='btnToggleList']. find_element di top doc → selalu "no such
-     element" → refresh FAIL → pipeline mati.
-  Fix v7.4:
-  - JS_LOCATE_GRID: scan REKURSIF semua iframe same-origin (depth<=4), return
-    path iframe (top doc level-2 dst. semua ketemu).
-  - find_list_frame BARU: multi-TAB (iterasi semua window handle) + deep-iframe,
-    leave context DI DALAM frame grid (backward-compatible dgn pemanggil lama).
-  - hard_reset_list BARU 3 layer: (1) klik tombol refresh via deep-JS
-    (name/id/class/data-bind/title/aria/icon/text 'Refresh|Muat Ulang|reload'),
-    (2) btnToggleList deep-JS (sekali; kalau grid belum muncul klik lagi),
-    (3) LAST RESORT: reload tab Accurate (pulihkan SPA stuck / halaman mati)
-    + dump diagnostik tab (URL/title/grid per tab) kalau tetap gagal.
-  - collect_nomor_list return flag grid_found — bedakan "grid ADA tapi 0 baris"
-    (filter tidak cocok) vs "grid TIDAK ditemukan" (tab/halaman salah).
-    Pesan error jadi jujur & actionable (dulu dua-duanya digabung jadi pesan
-    menyesatkan "tidak ada transaksi terbaca di grid").
-  - Marker utk UI: 'SIKLUS i/n' (progress), 'SIKLUS SELESAI' (sukses satu
-    transaksi), '[ERROR] E_XXX :' (gagal, di-count UI), 'Berhasil diunduh : N'
-    + 'Gagal   : N' (rekap akhir) — sekarang cocok dengan parser ui_app.py
-    (dulu OK/GAGAL di UI selalu 0 karena format tidak pernah match).
-  - IA_MAX_ROWS env (default 0 = semua) — batasi jumlah baris utk tes cepat.
-unduh_xls_loop.py  (v7.3 - FULL SPEED)
-- TANPA delay tiruan-manusia; hanya wait fungsional (event-driven) + margin render tipis.
-- Suffix Keterangan dari kolom grid saat scroll (fallback textarea detail).
-- Cetak: Ctrl+P dulu, tombol Cetak fallback, retry Escape+Ctrl+P.
-- Circuit breaker + katalog error + rekap akhir.
-v7.3: STANDALONE AUTO-DETECT PORT — kalau dijalankan LANGSUNG (python, tanpa
-  UI), env IA_DEBUG_PORT tidak ada → dulu tetap nyasar di 9222 padahal Chrome
-  hidup di 9223 (UI v5.5 auto-switch kalau 9222 dipegang proses lain).
-  Sekarang: scan port 9222-9225, pakai port pertama yang dijawab Chrome.
-v7.2: MULTI-PORT — DEBUG_PORT dari env IA_DEBUG_PORT (default 9222).
-  UI v5.5 set env ini (auto-switch kalau 9222 dipakai proses lain).
-v7.1: HONEST Chrome check — fix 'cannot connect to chrome at 127.0.0.1:9222 /
-  chrome not reachable'. v7 cek socket TCP mentah (bisa lolos palsu: proses lain
-  di 9222 / Chrome zombie → gagal mengejut saat webdriver.Chrome()). Sekarang:
-  cek DevTools ASLI /json/version + retry chromedriver 3x + kode error E_CHROME
-  yang jujur (dulu pakai E_LIST — menyesatkan).
+unduh_xls_loop.py — Download file XLS draf Penyesuaian Persediaan per
+transaksi dari Accurate Online (lengkap dengan suffix Keterangan).
+
+Cara pakai:
+  1. Chrome debug aktif (port 9222-9225 auto-detect) + login Accurate,
+     halaman LIST Penyesuaian Persediaan terbuka.
+  2. Jalankan via UI (tab Download Draft IA) atau standalone.
+
+Marker untuk UI (ui_app.py): 'SIKLUS i/n' (progress), 'SIKLUS SELESAI'
+(sukses 1 transaksi), '[ERROR] E_XXX :' (gagal), 'Berhasil diunduh : N'
++ 'Gagal   : N' (rekap akhir).
+
+Env: IA_DEBUG_PORT (port Chrome debug), IA_FILTER_BRANCHES (filter),
+IA_MAX_ROWS (batas baris utk tes cepat, 0 = semua).
 """
 import os
 import re
@@ -68,8 +32,6 @@ from selenium.common.exceptions import (
     WebDriverException, StaleElementReferenceException, ElementClickInterceptedException,
 )
 
-# v7.3: port debug = env dari UI v5.5 (port AKTUAL — 9223/9224/9225 kalau 9222
-# dipegang proses lain) / auto-detect standalone / default 9222.
 DEBUG_PORT_CANDIDATES = (9222, 9223, 9224, 9225)
 
 def _resolve_debug_port():
@@ -159,16 +121,6 @@ def say_summary_box(lines):
 # ============================================================
 # JS HELPERS
 # ============================================================
-# v7.4 CRITICAL FIX — JS_VIS versi lama PUNYA BUG CROSS-REALM yang membuat
-# SEMUA elemen di dalam iframe dianggap TIDAK VISIBLE:
-#   `el instanceof Element` mengacu ke constructor Element milik window yang
-#   MENJALANKAN script (top document). Elemen di dalam iframe punya realm
-#   (constructor) sendiri → instanceof SELALU false → vis() false →
-#   deep-scan tombol refresh/toggle (yang hidup di iframe list Accurate,
-#   bukti accurate_bot.py harus recursing-iframe) SELALU gagal diam-diam.
-# Akibat turunannya: hard_reset_list v7.3 klik tombol via find_element (top
-# doc saja) → "no such element". Solusi: cek instanceof terhadap Element
-# milik ownerDocument elemen ITU SENDIRI + getComputedStyle window yg sama.
 JS_VIS = """
 function vis(el){
   if (!el) return false;
@@ -611,12 +563,6 @@ return (function(id){
 })(arguments[0])
 """
 
-# v7.4: Deep grid locator — scan REKURSIF semua iframe same-origin (depth<=4)
-# dari TOP document, return PATH iframe ke .slick-viewport pertama.
-# Kenapa perlu: versi lama (Selenium find_elements per level, dari window
-# AKTIF saja) gagal kalau (a) tab aktif bukan tab Accurate, atau (b) grid
-# nested lebih dari 1 level iframe. Sekaligus memperbaiki bug user log 13:54
-# ("0 transaksi terbaca" padahal grid hidup di iframe level-2).
 JS_LOCATE_GRID = """
 return (function(){
   function findGrid(doc, path, depth){
@@ -640,15 +586,6 @@ return (function(){
 })()
 """
 
-# v7.4: Deep button click — cari + klik tombol refresh/toggle via JS yang
-# RECURSING ke semua iframe same-origin (top doc + nested). Inilah yang
-# hilang di hard_reset_list lama: driver.find_element() cuma scan frame
-# AKTIF (top document), padahal tombol list Accurate hidup DI DALAM iframe
-# (bukti: accurate_bot.py harus pakai pola ini juga utk btnToggleList).
-# kind='refresh'  → tombol refresh/reload list (btnRefresh / title 'Muat
-#                   Ulang' / icon refresh / data-bind refresh, dll.)
-# kind='toggle'   → button[name='btnToggleList'] / data-bind toggleList.
-# Return {path, what, text} kalau KLIK, null kalau tidak ketemu.
 JS_CLICK_BUTTON_DEEP = JS_VIS + """
 return (function(kind){
   function clickSeq(el){
@@ -790,7 +727,6 @@ def devtools_version(timeout=2.0):
         return False, f"{type(e).__name__}"
 
 def connect_chrome():
-    # v7.1: HONEST — cek DevTools asli (bukan cuma port TCP) + retry 3x.
     ok, info = devtools_version()
     if not ok:
         raise AppError("E_CHROME", f"tidak merespon /json/version ({info})")
@@ -822,21 +758,10 @@ def switch_path(driver, path):
     return True
 
 def find_list_frame(driver, timeout=10):
-    """v7.4: cari grid list (.slick-viewport) — MULTI-TAB + DEEP-IFRAME.
-
-    Versi lama punya 2 kebocoran yang bikin log user '13:54:48 0 transaksi
-    terbaca':
-      1) Cuma scan window handle AKTIF. Chrome debug sering multi-tab (sisa
-         filter/print/preview/tab lain) — kalau tab aktif bukan tab Accurate,
-         grid memang tidak akan pernah ketemu. (filter_pembuat_data.py — modul
-         yang jalan — sudah lama iterasi window_handles; modul ini belum.)
-      2) Cuma scan iframe LEVEL-1. Kalau Accurate membungkus list page dalam
-         iframe bertingkat (level-2+), .slick-viewport tidak terlihat.
-    Sekarang: JS_LOCATE_GRID scan REKURSIF (depth<=4) dari top doc, di SEMUA
-    window handle. Kalau ketemu: switch window + switch_path(path) — context
-    berakhir DI DALAM frame grid (backward-compatible dengan semua caller:
-    collect_nomor_list, process_nomor, wait_detail_closed, dll).
-    """
+    """Cari frame DOM yang berisi grid list. Iterasi SEMUA window handle
+    (tab) + scan iframe bertingkat (rekursif, depth <= 4). Leave context
+    di dalam frame grid; return deskriptor frame ("top" / "iframe[i]") atau
+    None."""
     start = time.time()
     orig_handle = None
     try:
@@ -1085,31 +1010,10 @@ def recover_to_list(driver):
     return find_list_frame(driver, timeout=8)
 
 def hard_reset_list(driver, seq=None, kind="scheduled"):
-    """Hard reset list — v7.4 LAYERED (fix error user: 'no such element:
-    btnRefresh / btnToggleList').
-
-    ROOT CAUSE error lama: driver.find_element(By.CSS_SELECTOR,
-    "button[name='btnRefresh']") cuma scan frame AKTIF (= top document).
-    Di Accurate, tombol list (btnRefresh, btnToggleList) hidup DI DALAM
-    iframe list page — bukti: accurate_bot.py (modul 2, proven) harus pakai
-    JS findByName() yang RECURSING ke iframe buat ketemu btnToggleList.
-    Akibatnya hard reset SELALU "no such element" → '0 transaksi' tidak
-    pernah pulih → pipeline mati.
-
-    3 LAYER BARU (masing-masing cek grid muncul lagi via find_list_frame):
-      1. Klik tombol refresh via JS deep-scan (top + SEMUA iframe same-origin;
-         match name/id/class/data-bind/title/aria-label/icon/text
-         'refresh|reload|muat ulang').
-      2. Klik btnToggleList via deep-scan (sekali — kalau list-nya ketutup,
-         sekali klik membukanya; kalau grid belum muncul, klik sekali lagi
-         utk toggle cycle penuh).
-      3. LAST RESORT (grid tidak ketemu DI MANA PUN): reload tab Accurate —
-         pulihkan SPA stuck / halaman mati. WARNING di-log: filter list
-         mungkin perlu di-apply ulang.
-
-    Called every HARD_RESET_EVERY_N transactions (scheduled), on failure
-    (recovery), dan saat 0 transaksi terbaca (fallback di main).
-    """
+    """Reset list ke kondisi bersih: (1) klik tombol refresh via deep-scan
+    (name/id/class/text), (2) klik btnToggleList (buka list kalau tertutup),
+    (3) reload halaman sebagai upaya terakhir. Return True kalau grid
+    ditemukan kembali."""
     if kind == "recovery":
         say("  \U0001f504 Recovery reset (gagal \u2192 reset grid)")
     elif seq is not None:
@@ -1194,7 +1098,7 @@ def collect_nomor_list(driver):
       - grid_found=False → grid TIDAK ditemukan sama sekali (tab salah /
         halaman salah / SPA mati) → recovery = hard_reset_list layer 1-3.
       - grid_found=True, order=[] → grid ADA tapi 0 baris DFT/IA terbaca
-        (filter pembuat data tidak cocok / memang kosong) → pesan jujur
+        (filter pembuat data tidak cocok / memang kosong) → pesan
         soal filter, bukan soal grid.
     """
     if not find_list_frame(driver):
@@ -1637,8 +1541,6 @@ def process_nomor(driver, nomor, seq, limit, row_h, suffix_map):
         penjelasan, saran = ERROR_CATALOG.get(e.code, ("-", "-"))
         say(f"  \u274c Gagal: {penjelasan}")
         say(f"     \u2192 {saran}")
-        # v7.4: marker [ERROR] E_XXX : — diparse ui_app.py (dl_count) supaya
-        # counter GAGAL di UI jalan (dulu format lama tidak pernah match).
         say(f"  [ERROR] {e.code} : {nomor}")
         return False, e.code
     except Exception as e:
@@ -1677,19 +1579,14 @@ def main():
     # Filter scope fix (c3a1bbf) bikin grid lebih stabil, jadi refresh by default
     # tidak diperlukan. TAPI kalau 0 rows (grid masih rusak dari filter SPA nav),
     # fallback: hard_reset + re-scan (safety net — tidak re-introduce bug 0 transaksi).
-    # v7.4: bedakan 2 kasus yang dulu digabung jadi satu pesan menyesatkan:
-    #   - grid TIDAK ketemu (tab salah / SPA stuck) → hard_reset 3-layer
-    #     (deep-scan tombol refresh DI DALAM iframe + reload tab).
-    #   - grid ADA tapi 0 baris → kemungkinan filter tidak cocok; tetap coba
-    #     reset 1x, kalau masih 0 → error jujur soal filter, bukan soal grid.
     say_step("Kumpul transaksi + Keterangan")
     order, row_h, suffix_map, grid_found = collect_nomor_list(driver)
     if not order:
         if grid_found:
-            say("  ⚠ Grid KETEMU tapi 0 baris terbaca — kemungkinan filter pembuat")
+            say("  [WARNING] Grid KETEMU tapi 0 baris terbaca — kemungkinan filter pembuat")
             say("    data tidak ada yang cocok, atau list memang kosong.")
         else:
-            say("  ⚠ Grid list TIDAK ketemu (bukan cuma kosong) — mungkin tab")
+            say("  [WARNING] Grid list TIDAK ketemu (bukan cuma kosong) — mungkin tab")
             say("    aktif Chrome bukan tab Accurate, atau SPA stuck. Recovery...")
         hard_reset_list(driver)
         order, row_h, suffix_map, grid_found = collect_nomor_list(driver)
@@ -1768,9 +1665,6 @@ def main():
         summary.append("File diunduh:")
         for i, (nomor, fname) in enumerate(hasil, 1):
             summary.append(f"  {i}. {nomor} → {fname}")
-    # v7.4: 'Berhasil diunduh : N' + 'Gagal   : N' SELALU dicetak (bukan hanya
-    # kalau gagal) — regex parser ui_app.py butuh baris ini supaya counter
-    # OK/GAGAL di UI tidak selalu 0/0 lagi.
     summary.append(f"Berhasil diunduh : {len(hasil)}")
     summary.append(f"Gagal   : {len(gagal)}")
     if gagal:
@@ -1780,15 +1674,15 @@ def main():
     say("")
 
     if len(hasil) > 0:
-        say(f"  ✅ Selesai — {len(hasil)} file diunduh")
+        say(f"  [OK] Selesai — {len(hasil)} file diunduh")
         return 0
     else:
-        say("  ❌ Tidak ada file yang diunduh")
+        say("  [ERROR] Tidak ada file yang diunduh")
         return 1
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as e:
-        say(f"  ❌ Error tak terduga: {type(e).__name__}: {e}")
+        say(f"  [ERROR] Error tak terduga: {type(e).__name__}: {e}")
         sys.exit(1)

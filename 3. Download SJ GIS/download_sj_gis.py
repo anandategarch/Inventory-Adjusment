@@ -1,330 +1,25 @@
 """
-download_sj_gis.py  (v8.17)
-=========================
-Download Surat Jalan (SJ) dari modul PEMINDAHAN BARANG Accurate Online (database GiS).
-
-PERBAIKAN v8.17 (dari v8.16):
-  - STANDALONE AUTO-DETECT PORT: kalau script dijalankan LANGSUNG (python /
-    double-click .bat, tanpa UI), env IA_DEBUG_PORT tidak ada → dulu tetap
-    nyasar di 9222 padahal Chrome hidup di 9223 (UI v5.5 auto-switch kalau
-    9222 dipegang proses lain). Sekarang: scan port 9222-9225 dan pakai port
-    pertama yang dijawab Chrome DevTools (/json/version).
-  - Hint error: nama tombol disesuaikan ('Buka Chrome Debug' — UI v5.5 tidak
-    lagi mengunci port 9222 di nama tombol).
-
-PERBAIKAN v8.16 (dari v8.15):
-  - MULTI-PORT: DEBUG_PORT sekarang dibaca dari env IA_DEBUG_PORT (default
-    9222). UI v5.5 meng-set env ini otomatis: kalau port 9222 dipegang proses
-    lain, tombol 'Buka Chrome Debug' meluncurkan Chrome di port bebas
-    berikutnya (9223/9224/9225) dan semua subprocess tool mewarisi port itu.
-  - Semua log koneksi tetap JUJUR (menampilkan port aktual yang dipakai).
-
-PERBAIKAN v8.15 (dari v8.14):
-  - TUJUAN: fix "session not created: cannot connect to chrome at 127.0.0.1:9222
-    / chrome not reachable" yang TETAP muncul meski tombol 'Buka Chrome 9222'
-    sudah diklik, + buat semua log Chrome JUJUR.
-  - ROOT CAUSE (kenapa error tetap muncul meski Chrome dibuka):
-    1. Cek koneksi lama = socket TCP mentah (connect_ex). Port kebuka ≠ Chrome
-       hidup: proses lain bisa duduk di 9222, atau Chrome zombie (listen tapi
-       DevTools tidak merespon) → cek lolos PALSU → gagal mengejut saat
-       webdriver.Chrome() dipanggil.
-    2. Kalau chrome.exe SUDAH jalan dengan profil C:\\ChromeDebugProfile TANPA
-       port 9222 (sisa session lama / Chrome relaunch sendiri setelah update),
-       perintah launch baru cuma DITERUSKAN ke instance lama lalu exit →
-       port tidak pernah aktif. (Diperbaiki di ui_app.py v5.3: tombol
-       'Buka Chrome 9222' sekarang menutup instance lama dulu — surgical,
-       hanya profil debug, Chrome pribadi tidak disentuh — baru launch.)
-    3. Konflik 2 profil: tab Otomasi (accurate_bot.py lama) meluncurkan Chrome
-       dengan profil %TEMP%\\ChromeDebug_Accurate, tab SJ GIS pakai
-       C:\\ChromeDebugProfile — dua-duanya mau port 9222; hanya satu yang
-       menang, koneksi bisa nyasar/mati. Diperbaiki dengan UNIFIKASI satu
-       profil debug (accurate_bot v4.9 / ui_app v5.3).
-  - FIX (v8.15, script ini):
-    * connect_chrome() cek DevTools ASLI http://127.0.0.1:9222/json/version
-      (harus menjawab JSON berisi "Chrome/...") + RETRY 3x + log jujur
-      (versi Chrome ditampilkan).
-    * webdriver.Chrome() dibungkus retry 3x — kalau Chrome mati DI TENGAH
-      unduhan chromedriver (Selenium Manager ±1 menit setelah update Chrome),
-      kasih pesan jujur + exit bersih, BUKAN stacktrace mentah.
-    * Setelah session jadi: verify driver.title (round-trip asli ke Chrome).
-    * DIHAPUS: say_step("Connect Chrome 9222") yang print 'OK' SEBELUM koneksi
-      dibuat + say_step("Chrome", "OK") duplikat — log v8.13/v8.14 MENIPU
-      (user lihat 'Connect Chrome 9222.... OK' padahal koneksi gagal sesaat
-      kemudian).
-
-PERBAIKAN v8.14 (dari v8.13):
-  - TUJUAN: fix "first item always fail" — root cause ditemukan via pattern analysis.
-  - ROOT CAUSE (verified via code analysis + user confirmation):
-    * connect_chrome() connect ke EXISTING Chrome (line debuggerAddress)
-    * State Chrome = state terakhir user — kalau user tinggal detail form SJ lain
-      kebuka sebelum run tool, item 1 mulai dengan state KOTOR.
-    * #btnCommentAttachment dari SJ LAMA masih visible → JS_DETAIL_OPEN return true
-      berdasar tombol stale, BUKAN karena detail item 1 kebuka.
-    * click_comment_attachment klik tombol stale → dropdown nggak reliable → E_DROPDOWN
-    * Item 2+ selalu succeed karena recover_to_list jalan setelah item 1 (state jadi clean).
-  - FIX: panggil recover_to_list(driver, "INIT") SEBELUM loop mulai.
-    Pakai kode placeholder "INIT" — close_detail_tab nggak nemu tab dgn kode INIT,
-    return True, lalu close_attachment_overlay + btnToggleList jalan → state bersih.
-  - DIAGNOSTIC (data capture untuk verify hipotesis + future debugging):
-    * dump_state_snapshot(driver, "PRE_CLEANUP") — capture state sebelum cleanup
-      (berapa tab? btn visible? ul.drop-left total/visible?)
-    * dump_state_snapshot(driver, "POST_CLEANUP") — verify cleanup berhasil
-    * dump_state_snapshot(driver, "E_DROPDOWN_FAIL") — capture state saat E_DROPDOWN
-    * screenshot_fail(driver, kode, "E_DROPDOWN") — screenshot visual saat fail
-    * baseline log sekarang include "total" count (sebelumnya cuma "visible"):
-      [baseline] ul.drop-left total:X visible:Y
-      → kalau total=0 → click nggak ngefek sama sekali (no AJAX, no DOM change)
-      → kalau total>0 visible=0 → dropdown ada tapi hidden (CSS/timing issue)
-
-PERBAIKAN v8.13 (dari v8.12):
-  - TUJUAN: kasih marker machine-readable di akhir main() biar UI (ui_app.py)
-    bisa parse kode mana aja yg OK / GAGAL tanpa ngaruh ke format ringkasan
-    human-readable (text-wrapping, spasi, prefix [OK]/[FAIL] dll).
-  - Setelah loop ringkasan + sebelum baris '====' penutup, output 2 marker:
-      SJ_RESULT_OK: IT.2026.09.19805
-      SJ_RESULT_FAIL: IT.2026.09.20451, IT.2026.09.20447
-    Kalau gagal 0 -> 'SJ_RESULT_FAIL: ' (kosong setelah colon).
-  - UI (tab Download SJ GIS, ui_app.py v4.13) parse SJ_RESULT_FAIL -> tampil di
-    Card 4 'Kode Gagal' + tombol Copy / Pindahkan ke Input (untuk retry).
-  - Download flow steps 1-8, JS clickSeq, timing, JS_FIND_NEW_DROPDOWN_A,
-    input() guard utk UI mode — SEMUA TIDAK diubah.
-
-PERBAIKAN v8.12 (dari v8.11):
-  - TUJUAN: dukung pemanggilan via subprocess dari tab "Download SJ GIS"
-    di ui_app.py (folder 2. Import IA). UI kirim kodes via env var
-    SJ_GIS_KODES (string, dipisah koma). main() baca env var dulu,
-    kalau kosong -> fallback input() manual (utk standalone .bat usage).
-  - FIX: blok input("Tekan Enter untuk keluar...") di akhir dilewati kalau
-    dijalankan via UI (deteksi: SJ_GIS_KODES set ATAU IA_UI_MODE=1).
-    Tanpa check ini, subprocess akan hang menunggu stdin (UI nggak ngirim
-    newline di akhir -> deadlock). Pattern sama kayak tab Import IA
-    (IA_UI_MODE env var).
-  - Download flow steps 1-7, JS clickSeq, timing 1.5s, JS_FIND_NEW_DROPDOWN_A
-    filter asterisk — SEMUA TIDAK diubah. Hanya main() wrapper + final
-    input() guard.
-
-PERBAIKAN v8.11 (dari v8.10):
-  - TUJUAN: fix intermittent E_DOWNLOAD_ICON utk kode 19805 (v8.9 OK, v8.10 FAIL,
-    kode yg SAMA — bukan logic bug, tapi TIMING bug).
-  - PROVEN ROOT CAUSE (user manually verified, NOT assumption):
-    1. Dropdown item text "Dokumen *" (WITH asterisk) = transaction HAS a document
-       -> klik -> attachment panel kebuka -> download works.
-    2. Dropdown item text "Dokumen" (NO asterisk) = transaction has NO document
-       -> no need to click (current E_DROPDOWN handling OK).
-    3. Utk kode IT.2026.09.19805: MANUALLY dropdown shows "Dokumen *" (asterisk)
-       + panel kebuka + document exists.
-    4. But TOOL v8.10 read "Dokumen" (NO asterisk) utk 19805 -> klik -> panel
-       NGGAK kebuka -> E_DOWNLOAD_ICON -> FAIL.
-    Contradiction (manual "Dokumen *", tool reads "Dokumen" utk SAME kode) = TIMING.
-    Cause = tool reads dropdown TOO FAST after btnCommentAttachment click:
-      (a) Click btnCommentAttachment -> dropdown opens, initially shows "Dokumen"
-          (no asterisk).
-      (b) Accurate AJAX updates the dropdown -> "Dokumen *" (asterisk appears,
-          indicating document exists).
-      (c) Tool reads at step (a) BEFORE step (b) AJAX completes -> gets "Dokumen"
-          -> clicks -> panel nggak kebuka -> E_DOWNLOAD_ICON.
-    Evidence of intermittency: v8.9 read "Dokumen *" utk 19805 (OK), v8.10 read
-    "Dokumen" (FAIL). Same kode, different timing -> different text read.
-  - FIX 1: click_first_dropdown_item WAIT 1.5s at START (before find loop) — kasih
-    waktu AJAX Accurate update dropdown asterisk ('Dokumen' -> 'Dokumen *' kalau
-    ada dokumen). Tanpa wait, tool baca 'Dokumen' (no asterisk) -> klik -> panel
-    nggak kebuka -> FAIL (intermittent timing bug).
-  - FIX 2: JS_FIND_NEW_DROPDOWN_A PREFER "Dokumen *" (asterisk = has document).
-    Only return <a> with text containing '*'. 'Dokumen' (no asterisk) -> skip ->
-    null -> E_DROPDOWN (honest, no document). User confirmed: 'Dokumen' (no
-    asterisk) = no document, current E_DROPDOWN handling OK.
-  - Download flow steps 1-7 TIDAK diubah. Hanya timing (Fix 1) + JS filter (Fix 2).
-
-PERBAIKAN v8.9 (dari v8.8):
-  - TUJUAN: fix 2 bug dari v8.8 run (3 kodes: 19805 FAIL E_DOWNLOAD_ICON, 20451 OK,
-    20447 FAIL E_DOWNLOAD_ICON [no document — expected]).
-  - BUG 1 (19805 E_DOWNLOAD_ICON intermittent): dropdown <a> click via ActionChains
-    (smart_click) NGGAK reliably trigger Accurate jQuery dropdown <a> handler —
-    attachment panel nggak kebuka -> E_DOWNLOAD_ICON. 20451 worked (lucky), 19805
-    failed. Same bug class kayak cell click (v8.1) + btnCommentAttachment (v8.3),
-    both fixed dgn JS clickSeq.
-    FIX: click_first_dropdown_item PRIMARY = JS_CLICK_SEQ_SINGLE (native MouseEvent
-    dispatch: pointerdown+mousedown+pointerup+mouseup+click). ActionChains (smart_click)
-    sebagai FALLBACK. Konstanta JS_CLICK_SEQ_SINGLE SUDAH ADA (di-add v8.4 buat
-    btnCommentAttachment) — dipake lg utk dropdown <a>.
-  - BUG 2 (literal 'Tanggal' di filename): user clarify 'Tanggal' di filename format
-    {kode}_Tanggal_{cabang}.{ext} should be ACTUAL DATE VALUE dari detail form
-    (input[name='transDate'], e.g. '24/09/2026'), BUKAN literal word 'Tanggal'.
-    Dari v8.8 dump utk 20451: [14] INPUT:transDate value='24/09/2026'.
-    FIX: tambah extract_tanggal_value() baca input[name='transDate'].value. Format:
-    replace '/' -> '-' jadi '24-09-2026' (readability), lalu sanitize_for_filename.
-    Fallback literal 'Tanggal' kalau nggak terbaca. rename_download_file kini
-    signature (kode, tanggal, cabang) -> {kode}_{tanggal}_{cabang}.{ext}.
-    Contoh: IT.2026.09.20451_24-09-2026_1023.SKTADI.jpg
-  - Download flow steps 1-7 (search -> cell -> detail -> btnCommentAttachment ->
-    dropdown -> attachment -> download) TIDAK diubah, kecuali: click method utk
-    dropdown <a> (Bug 1, step 4) + rename (Bug 2, step 7.7). Cabang extraction
-    (proven working di 20451) TIDAK diubah. close_detail_tab + step 8.5 untouched.
-
-PERBAIKAN v8.8 (dari v8.7):
-  - USER CONFIRMED (no more assumptions):
-    1. btnToggleList adalah TOGGLE (sekali klik buka list, sekali lg tutup list).
-       BUKAN "always show list". v8.7 recover_to_list_view klik btnToggleList di AWAL
-       tiap kode iteration, tapi page SUDAH di list view -> klik itu MENUTUP list ->
-       search box hidden -> E_SEARCH utk SEMUA kode. Ini WRONG assumption.
-    2. Setelah close detail tab (klik X), page OTOMATIS balik ke list view (dgn
-       loading delay). Nggak perlu klik apa2.
-    3. Saat tool mulai (kode pertama), page SUDAH di list view. Nggak butuh
-       recovery action utk kode 1.
-  - FIX 1: HAPUS recover_to_list_view ENTIRELY (function definition + step 0/8 call
-    di process_one_kode + fr re-find after it). Download flow steps 1-8 unchanged.
-  - FIX 2: close_detail_tab REWRITE dgn VERIFY + RETRY. Klik i.icon-cancel-2.smaller
-    SEKALI nggak tentu langsung close (user confirm: ada loading setelah close).
-    Loop max 3x: klik X -> tunggu 1.5s (loading) -> verify (elemen berisi kode nggak
-    ada + JS_DETAIL_OPEN false) -> kalau masih ada, retry. Return True kalau tab
-    beneran gone, False kalau 3x retry masih ada.
-  - FIX 3: SETELAH close_detail_tab (step 8), ADD step 8.5: wait input[name=keyword]
-    visible (max 10s) = list view ready marker. Ensures next kode's search finds box.
-  - FIX 4: main() loop jeda 2s -> 1s (search box wait di 8.5 handles the loading).
-
-PERBAIKAN v8.7 (dari v8.6):
-  - TUJUAN: fix 3 bug dari v8.6 run (3 kodes: 19805, 20451, 20447).
-  - BUG A (19805 FAIL E_DROPDOWN): step 3.5 dump_dropdown_state dipanggil SETELAH
-    click_comment_attachment, SEBELUM step 4. Dump itu switch_top(driver) +
-    driver.execute_script(...) — focus shift ini bikin Accurate dropdown AUTO-CLOSE
-    utk beberapa kode. Saat step 4 cek baseline (JS_COUNT_DROPLEFT), dropdown udah
-    hilang (0 visible) → E_DROPDOWN. v8.6 dump step 3.5 nunjukin dropdown visible,
-    tapi step 4 baseline 0 = dropdown ke-close antara dump dan step 4.
-    FIX: HAPUS step 3.5 dump call dari process_one_kode. Diagnostic purpose udah
-    terlayani (kita tau dropdown structure). Step 4.5 dump (after dropdown <a>
-    click) DIPERTAHANKAN — harmless krn jalan SETELAH click.
-  - BUG B (20451 wrong rename '_Tanggal_Tanggal.pdf'): extract_cabang_value baca
-    field SALAH — JS_READ_CABANG label-sibling pakai 'parent children scan' (greedy,
-    ambil sibling pertama non-empty = 'Tanggal') + match startsWith('CABANG') (ke-match
-    'Cabang:' / 'Cabang Pengirim'). Padahal dump JS_DUMP_INFO_LAINNYA CORRECTLY nemu
-    [15] label='Cabang' value='1287.CBIWAR' class='indent-1 required' via
-    lbl.nextElementSibling innerText.
-    FIX: rewrite JS_READ_CABANG label-sibling PERSIS kayak dump — querySelectorAll
-    'label, .control-label, [class*="label"]', EXACT match (lt.toUpperCase()==='CABANG',
-    bukan contains/startsWith — hindari 'Cabang:' / 'Cabang Pengirim'), baca
-    nextElementSibling innerText/textContent/value (sama kayak dump). Fallback:
-    parentElement.nextElementSibling innerText, lalu parent input value. Jadi PRIMARY
-    method (sebelum KO observable + input[name=branch] fallback). extract_cabang_value
-    udah log method yg match — kelihatan jalan mana yg kepake.
-  - BUG C (20447 FAIL E_SEARCH state pollution): setelah 20451, detail tab mungkin nggak
-    ke-close dgn benar → list view nggak accessible → search box input[name=keyword]
-    nggak ketemu → E_SEARCH.
-    FIX: tambah recover_to_list_view(driver) — tutup attachment overlay + tutup SEMUA
-    detail tab (cari i.icon-cancel-2.smaller visible + klik satu2, NGGAK butuh kode)
-    + klik button[name='btnToggleList'] (PROVEN trigger search-item-transfer.do =
-    list refresh, dari recording). Dipanggil di AWAL process_one_kode (step 0/8) utk
-    ensure clean state tiap kode. Cegah state pollution dari kode sebelumnya.
-  - Download flow steps 1-7 TIDAK diubah (sudah WORKING). Hanya: hapus 3.5 dump,
-    rewrite JS_READ_CABANG label-sibling, + tambah recover_to_list_view.
-
-PERBAIKAN v8.6 (dari v8.5 DIAGNOSTIC):
-  - TUJUAN: fix RENAME failure. v8.5 run berakhir DOWNLOAD sukses
-    (SJ_DRY_MGM20260924.pdf tersimpan) tapi RENAME gagal 3x karena:
-      (a) extract_cabang_value baca field SALAH — bukan 'Cabang' (code+name spt
-          '1310.GRTSUM'), tapi field STATUS 'Dicetak email\nBelum cetak email'.
-          Hasil: value punya newline (\n) -> filename invalid.
-      (b) sanitize_for_filename cuma strip \\ / : * ? \" < > | — NEWLINE \n \r\n
-          dan control chars (\t, \x00-\x1f) SURVIVE. Value spt
-          'Dicetakemail\nBelum cetakemail' lolot sanitization -> filename invalid
-          -> os.rename gagal 3x -> file tetap pakai nama asli.
-  - FIX 1: sanitize_for_filename kini juga strip control chars
-    ([\x00-\x1f\x7f\\/:*?\"<>|]) + collapse whitespace jadi single space + trim.
-    Titik DIPERTAHANKAN (format cabang spt '1310.GRTSUM' butuh titik utuh).
-  - FIX 2: extract_cabang_value ADD dump_info_lainnya_fields(driver) di awal —
-    dump ALL label+value pairs + element berisi 'Cabang'/'branch' di panel
-    Info Lainnya. Dari dump ini kelihatan DIMANA field Cabang beneran + value-nya,
-    supaya v8.7 bisa tulis selector persis (bukan tebak label sibling).
-  - FIX 2b: extract_cabang_value LOG method yg match (KO observable / input branch /
-    label sibling) + value-nya — supaya kelihatan jalan mana yg salah baca.
-  - Download flow steps 1-7 (search -> cell -> detail -> btnCommentAttachment ->
-    dropdown -> attachment -> download) TIDAK diubah (sudah WORKING di v8.5).
-    Hanya sanitize + extract_cabang_value + dump yg di-touched.
-
-PERBAIKAN v8.5 DIAGNOSTIC (dari v8.4):
-  - TUJUAN: versi DIAGNOSTIC buat lihat REAL DOM state. v8.4 'graceful skip'
-    di step 4 MASKS bug sebenarnya — tool SKIP kode yg PUNYA dokumen karena
-    dropdown detection unreliable. v8.5 hapus skip, tambah dump di 2 titik
-    kritikal (step 3.5 + 4.5) supaya kelihatan state ul.drop-left + attachment
-    panel yg sebenarnya. Dari dump, fix v8.6 ditulis berdasar data nyata.
-  - ADD: dump_dropdown_state(driver, label) — dump ALL ul.drop-left + items
-    (opacity, display, size, parent) + attachment panel existence.
-    Dipanggil di:
-      * step 3.5 (after click_comment_attachment OK, before step 4) — nunjukin
-        apakah btnCommentAttachment click benar2 buka dropdown.
-      * step 4.5 (after click_first_dropdown_item OK, before step 5) — nunjukin
-        apakah dropdown <a> click benar2 buka attachment panel.
-  - REMOVE: 'graceful skip' di step 4. v8.4 return SKIP_NO_DOCUMENT kalau
-    dropdown nggak ketemu — itu MASKS bug. v8.5: return False, "E_DROPDOWN"
-    (real error) + dump udah di step 3.5 nunjukin state sebenarnya. Tool STOP
-    utk kode ini (recover_to_list), nggak dibilang "no document" (kita nggak
-    tahu itu sampe bisa detect dropdown dgn reliable).
-  - SUMMARY: cuma [OK] / [FAIL] (nggak ada [SKIP]). Counter: "Berhasil: X/total".
-  - Download flow steps 1, 2, 3, 5, 6, 7, 7.5, 7.6, 7.7, 8 TIDAK diubah
-    (step 4 hanya logic skip yg diganti jadi error + dump dipanggil di sekitar).
-
-PERBAIKAN v8.4 (dari v8.3):
-  - FIX ISSUE 1: STEP 3 (klik i#btnCommentAttachment) kini pakai JS clickSeq (native
-    MouseEvent dispatch: pointerdown+mousedown+pointerup+mouseup+click) sebagai PRIMARY,
-    ActionChains sebagai fallback. v8.3 pakai ActionChains yg TIDAK reliably trigger
-    jQuery dropdown handler Accurate (sama kayak cell click issue v8.1): utk kode
-    IT.2026.09.20451 (PUNYA dokumen), dropdown nggak muncul -> "Dropdown item tidak
-    ditemukan" -> abort. JS clickSeq (native event) trigger jQuery handler dgn benar.
-    Pakai SINGLE click (TANPA dblclick) — dblclick bisa toggle/close dropdown.
-    Konstanta baru: JS_CLICK_SEQ_SINGLE.
-  - FIX ISSUE 2: kode TANPA dokumen (e.g. IT.2026.09.20447) -> dropdown emang nggak
-    muncul. v8.3 abort dgn E_DROPDOWN (treated as FAIL). v8.4: treat as SKIP gracefully
-    (log [SKIP], tutup detail tab, return SKIP_NO_DOCUMENT, lanjut kode berikutnya).
-    Summary kini tampilkan [SKIP] terpisah dari [FAIL]: Berhasil: X/total, Skip: Y/total.
-  - Download flow utama (steps 1, 2, 5, 6, 7, 7.5, 7.6, 7.7, 8) TIDAK diubah.
-
-PERBAIKAN v8.3 (dari v8.2):
-  - FEATURE: setelah download selesai, file di-rename jadi
-    {kode}_Tanggal_{cabang}.{ext} (contoh: IT.2026.09.09561_Tanggal_1310.GRTSUM.pdf).
-  - Cabang diekstrak dari tab 'Info Lainnya' di detail form. Flow:
-      (a) tutup attachment overlay dulu (supaya detail form accessible),
-      (b) klik tab 'Info Lainnya' (JS_CLICK_INFO_TAB, reuse pattern dari unduh_xls_loop.py),
-      (c) baca value Cabang via KO observable formData.branch().name (pattern dari
-          accurate_bot.py verify_form_observables) + fallback input.value + label scan,
-      (d) rename file (sanitized: hilangkan \\ / : * ? \" < > |, titik dipertahankan),
-      (e) tutup detail tab.
-  - Fallback 'TanpaCabang' kalau Cabang/tab nggak terbaca (tool tetap jalan + rename).
-  - Download flow lama (search -> cell -> detail -> dropdown -> attachment -> download)
-    TIDAK diubah; rename + cabang extraction cuma ditambah SETELAH download selesai.
-
-PERBAIKAN v8.2 (dari v8.1):
-  - CRITICAL FIX: STEP 2 (click cell) kembali pakai JS clickSeq (native MouseEvent dispatch)
-    sebagai PRIMARY method. v8/v8.1 regressed ke ActionChains.click() yg TIDAK trigger
-    SlickGrid onClick handler → detail nggak pernah kebuka → "btnCommentAttachment
-    tidak ditemukan". JS clickSeq PROVEN buka detail di v6 ("Detail kebuka via DETAIL_INPUT").
-    ActionChains hanya dipakai sebagai fallback terakhir.
-
-Flow (berdasarkan RECORDER recording user manual — selector PERSIS):
-  1. Search kode di input[name=keyword] + click button.btn-search
-  2. SINGLE-click cell di row berisi kode (BUKAN double-click) → detail kebuka (AJAX detail-item-transfer.do)
-  3. Click i#btnCommentAttachment (icon Komentar/Dokumen di detail toolbar)
-  4. Click <a> pertama di dropdown .drop-left → attachment panel kebuka (AJAX attachment.do)
-  5. Click i.icon-download-2 di dalam <a> di attachment panel → DOWNLOAD file
-  6. Tutup attachment overlay (button.btn-close)
-     → klik tab 'Info Lainnya' di detail form → baca Cabang (KO formData.branch().name,
-       e.g. '1310.GRTSUM') + baca Tanggal (input[name='transDate'].value, e.g. '24/09/2026'
-       -> '24-09-2026') → rename file jadi {kode}_{tanggal}_{cabang}.{ext}
-     → tutup detail tab (i.icon-cancel-2.smaller)
-  7. Loop ke kode berikutnya (kalau ada)
+download_sj_gis.py — Download Surat Jalan (SJ) dari modul PEMINDAHAN BARANG
+Accurate Online (database GiS).
 
 Cara pakai:
-  1. Buka Chrome: chrome.exe --remote-debugging-port=9222 --user-data-dir="C:\\ChromeDebugProfile" "https://accurate.id"
-     (kalau 9222 dipakai proses lain, pakai 9223 dst. — script auto-detect 9222-9225)
-  2. Login Accurate, buka modul PEMINDAHAN BARANG (halaman LIST/tabel).
-  3. python download_sj_gis.py  (atau double-click JALANKAN_SJ_GIS.bat)
-  4. Masukkan kode SJ. Bisa 1 kode, atau multi-kode dipisah koma:
-       IT.2026.09.19805
-       IT.2026.09.19805, IT.2026.09.20451, IT.2026.09.20447
+  1. Chrome debug aktif (port 9222-9225, auto-detect) + login Accurate,
+     modul Pemindahan Barang (halaman LIST) terbuka.
+  2. Jalankan via UI (tab Download SJ GIS) atau standalone:
+     python download_sj_gis.py  (kode bisa multi, dipisah koma)
 
-Output: file PDF/XLS tersimpan di folder Downloads (1 file per kode).
-       Nama file: {kode}_{tanggal}_{cabang}.{ext}
-         (v8.9: tanggal = date value dari input[name='transDate'], e.g. '24-09-2026';
-          cabang diekstrak dari tab 'Info Lainnya' detail form; fallback 'Tanggal' /
-          'TanpaCabang' kalau nggak terbaca).
+Flow per kode (berdasarkan recording manual — selector persis):
+  1. Search kode (input[name=keyword] + button.btn-search)
+  2. Single-click cell baris kode -> detail terbuka (AJAX)
+  3. Klik i#btnCommentAttachment
+  4. Klik <a> "Dokumen *" di dropdown -> panel attachment terbuka
+  5. Klik i.icon-download-2 -> file terdownload
+  6. Tutup overlay -> baca Cabang + Tanggal (tab Info Lainnya) -> rename
+     file jadi {kode}_{tanggal}_{cabang}.{ext}
+  7. Tutup tab detail
+
+Marker untuk UI (ui_app.py): baris "SJ_RESULT_FAIL: ..." di akhir berisi
+daftar kode yang gagal.
 """
 import os
 import sys
@@ -348,8 +43,6 @@ from selenium.common.exceptions import (
 # ============================================================
 # CONFIG
 # ============================================================
-# v8.17: port debug = env dari UI v5.5 (port AKTUAL — 9223/9224/9225 kalau 9222
-# dipegang proses lain) / auto-detect standalone / default 9222.
 DEBUG_PORT_CANDIDATES = (9222, 9223, 9224, 9225)
 
 def _resolve_debug_port():
@@ -409,9 +102,8 @@ def say_summary_box(lines):
 def devtools_version(timeout=2.0):
     """(ok, info) — True hanya kalau Chrome DevTools BETUL-BETUL menjawab
     http://127.0.0.1:{DEBUG_PORT}/json/version dengan JSON berisi "Chrome/...".
-    Cek socket TCP saja TIDAK jujur: proses lain bisa duduk di port 9222, atau
-    Chrome zombie (port listen tapi DevTools tidak merespon) — dua-duanya
-    lolos cek socket, lalu chromedriver gagal 'chrome not reachable'."""
+    Cek socket TCP saja tidak cukup: proses lain bisa duduk di port, atau
+    Chrome zombie (port listen tapi DevTools tidak merespon)."""
     try:
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{DEBUG_PORT}/json/version", timeout=timeout) as r:
@@ -424,23 +116,22 @@ def devtools_version(timeout=2.0):
         return False, f"{type(e).__name__}"
 
 def connect_chrome(retries=3, delay=5.0):
-    """Connect ke Chrome debug port — JUJUR di setiap langkah:
-    1. Cek /json/version (Chrome asli? hidup?) — RETRY 3x.
-    2. webdriver.Chrome() — RETRY 3x (Chrome bisa mati/relaunch DI TENGAH
-       unduhan chromedriver ±1 menit setelah Chrome update).
-    3. Verify session hidup (baca driver.title — round-trip asli ke Chrome)."""
+    """Connect ke Chrome debug port:
+    1. Cek /json/version (Chrome hidup?) — retry 3x.
+    2. webdriver.Chrome() — retry 3x.
+    3. Verify session hidup (baca driver.title)."""
     for attempt in range(1, retries + 1):
         ok, info = devtools_version()
         if ok:
             say_step(f"Connect Chrome {DEBUG_PORT} [{info}]", "OK")
             break
-        say(f"  ⚠ Chrome {DEBUG_PORT} tidak merespon /json/version "
+        say(f"  [WARNING] Chrome {DEBUG_PORT} tidak merespon /json/version "
             f"(coba {attempt}/{retries}): {info}")
         if attempt < retries:
             say(f"    retry dalam {delay:.0f}s ...")
             time.sleep(delay)
     else:
-        say(f"  ❌ [ERROR] Chrome debugging port {DEBUG_PORT} TIDAK aktif.")
+        say(f"  [ERROR] Chrome debugging port {DEBUG_PORT} TIDAK aktif.")
         say(f"     Yang dicek bukan sekadar port — Chrome harus menjawab:")
         say(f"       http://127.0.0.1:{DEBUG_PORT}/json/version")
         say(f"     → Klik 'Buka Chrome Debug' lagi (tombol UI menutup instance")
@@ -461,19 +152,19 @@ def connect_chrome(retries=3, delay=5.0):
             return driver
         except Exception as e:
             last_err = e
-            say(f"  ⚠ webdriver.Chrome() gagal (coba {attempt}/3): {type(e).__name__}")
+            say(f"  [WARNING] webdriver.Chrome() gagal (coba {attempt}/3): {type(e).__name__}")
             if str(e):
                 say(f"    {str(e).splitlines()[0]}")
             ok, info = devtools_version()
             if not ok:
-                say(f"  ❌ Chrome {DEBUG_PORT} MATI saat chromedriver mencoba connect: {info}")
+                say(f"  [ERROR] Chrome {DEBUG_PORT} MATI saat chromedriver mencoba connect: {info}")
                 say(f"     → Chrome mati/relaunch DI TENGAH proses (unduh chromedriver")
                 say(f"       bisa ±1 menit setelah update Chrome).")
                 say(f"     → JANGAN tutup jendela Chrome debug selama tool berjalan.")
                 say(f"     → Klik 'Buka Chrome Debug' lagi, lalu jalankan ulang tool.")
                 sys.exit(1)
             time.sleep(3)
-    say(f"  ❌ [ERROR] Gagal create chromedriver session setelah 3x: "
+    say(f"  [ERROR] Gagal create chromedriver session setelah 3x: "
         f"{type(last_err).__name__}")
     if str(last_err):
         say(f"     {str(last_err).splitlines()[0]}")
@@ -657,11 +348,11 @@ return (function(nomor){
 """
 
 # ============================================================
-# JS CLICK SEQUENCES — native MouseEvent dispatch (PROVEN trigger SlickGrid onClick)
+# JS CLICK SEQUENCES — native MouseEvent dispatch (trigger SlickGrid onClick)
 # ============================================================
 # CRITICAL FIX v8.2: ActionChains.click() does NOT trigger SlickGrid's onClick handler
 # (which opens the item-transfer detail via AJAX detail-item-transfer.do). Only native
-# JS MouseEvent dispatch does. This was PROVEN in v6 (output: "Detail kebuka via DETAIL_INPUT").
+# JS MouseEvent dispatch does (dibuktikan di v6).
 # v8/v8.1 regressed to ActionChains.click() → detail never opens → "btnCommentAttachment
 # tidak ditemukan". v8.2 restores the JS clickSeq approach as PRIMARY click method.
 #
@@ -690,9 +381,6 @@ try { el.dispatchEvent(new MouseEvent('dblclick', init)); } catch(e){}
 return 'OK';
 """
 
-# v8.4 — JS clickSeq SINGLE-click only (NO dblclick). Dipakai buat i#btnCommentAttachment:
-# single click trigger Accurate's jQuery dropdown.open(). dblclick bisa toggle/close dropdown
-# jadi nggak muncul. (Sama kayak JS_CLICK_SEQ buat cell, tapi tanpa dblclick backup.)
 JS_CLICK_SEQ_SINGLE = """
 var el = arguments[0];
 var init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1};
@@ -806,13 +494,6 @@ def screenshot_fail(driver, kode, label):
         return None
 
 # ============================================================
-# v8.14 FIX: close_all_detail_tabs — close SEMUA detail tab
-# (bukan cuma tab dengan kode tertentu seperti close_detail_tab)
-# Dipanggil SEBELUM loop utk bersihin leftover tabs dari previous session.
-# Root cause: connect_chrome connect ke EXISTING Chrome. Kalau user tinggal
-# detail tab SJ lama kebuka (text='Data Baru' dll), tab itu NGGAK akan di-close
-# oleh recover_to_list(kode_placeholder) karena JS_MARK_CLOSE requires text include kode.
-# Close-all ini scan semua i.icon-cancel-2.smaller visible + click satu-satu.
 # ============================================================
 JS_CLICK_FIRST_TAB_CLOSE = JS_VIS + """
 return (function(){
@@ -917,17 +598,9 @@ def search_kode(driver, kode, fr):
 # regressed to ActionChains.click() → detail never opens → "btnCommentAttachment tidak
 # ditemukan". v8.2 restores JS clickSeq as PRIMARY, ActionChains only as last-resort fallback.
 def click_cell_open_detail(driver, fr, kode):
-    """Single-click cell di row berisi kode → detail kebuka (AJAX detail-item-transfer.do).
-
-    Strategi (urutan, tiap strategi dicek pakai JS_DETAIL_OPEN max 4s):
-      1. JS clickSeq (pointerdown+mousedown+pointerup+mouseup+click) — PRIMARY, matches recording
-      2. JS clickSeq + dblclick (v6 approach, proven)
-      3. simple element.click() via JS
-      4. ActionChains double-click (fallback)
-      5. ActionChains single-click (fallback terakhir — least reliable for SlickGrid)
-    Return label strategi yg sukses, atau "JS_CLICK_SEQ_DISPATCHED" kalau semua gagal
-    (click tetap di-dispatch — detail-check mungkin flaky; caller ada wait_detail_open 15s).
-    """
+    """Single-click cell di row berisi kode -> detail terbuka (AJAX).
+    JS clickSeq native MouseEvent (dipakai SlickGrid) + fallback dblclick,
+    ActionChains fallback terakhir. Return label metode atau None."""
     def find_cell():
         """Re-mark + cari cell (data-fl-target=2). Fallback ke row (data-fl-target=1)."""
         reframe(driver, fr)
@@ -968,7 +641,7 @@ def click_cell_open_detail(driver, fr, kode):
         return None
 
     # 1. PRIMARY: JS clickSeq (native MouseEvent — pointerdown+mousedown+pointerup+mouseup+click)
-    #    Matches recording (user single-clicked cell). PROVEN trigger SlickGrid onClick.
+    #    Matches recording: user single-clicked cell.
     say("    [1] JS clickSeq (native MouseEvent dispatch)...")
     r = try_strategy("JS_CLICK_SEQ", lambda t: driver.execute_script(JS_CLICK_SEQ, t))
     if r:
@@ -1107,23 +780,10 @@ return (function(beforeVisible){
 """
 
 def click_first_dropdown_item(driver, timeout=8):
-    """Setelah btnCommentAttachment, tunggu ul.drop-left BARU muncul, klik <a> 'Dokumen *'.
-    FIX v8.1: cuma cari ul.drop-left (bukan ul generik) + exclude Dashboard link.
-    FIX v8.9: PRIMARY = JS_CLICK_SEQ_SINGLE (native MouseEvent dispatch). ActionChains
-    (smart_click) NGGAK reliably trigger Accurate jQuery dropdown <a> handler — 19805
-    failed (attachment panel nggak kebuka -> E_DOWNLOAD_ICON), 20451 lucky (kebuka).
-    Same bug class kayak cell click (v8.1 -> v8.2) + btnCommentAttachment (v8.3 -> v8.4),
-    both fixed dgn JS clickSeq. ActionChains dipertahankan sebagai FALLBACK.
-    FIX v8.11: WAIT 1.5s di awal — kasih waktu AJAX Accurate update dropdown asterisk
-    ('Dokumen' -> 'Dokumen *' kalau ada dokumen). Tanpa wait, tool baca 'Dokumen'
-    (no asterisk) -> klik -> panel nggak kebuka -> FAIL (intermittent timing bug).
-    Evidence: v8.9 read 'Dokumen *' utk 19805 (OK), v8.10 read 'Dokumen' (FAIL). Same
-    kode, different timing -> different text read. PLUS JS_FIND_NEW_DROPDOWN_A v8.11
-    PREFER 'Dokumen *' (asterisk) — 'Dokumen' (no asterisk) -> null -> E_DROPDOWN."""
+    """Setelah btnCommentAttachment diklik, tunggu dropdown (ul.drop-left)
+    baru muncul, lalu klik <a> pertama ("Dokumen *" = ada dokumen).
+    Return metode click atau None."""
     switch_top(driver)
-    # v8.11: WAIT 1.5s — biar AJAX update asterisk di dropdown item
-    # ('Dokumen' -> 'Dokumen *' kalau ada dokumen). Tanpa wait, tool baca 'Dokumen'
-    # (no asterisk) -> klik -> panel nggak kebuka -> FAIL (intermittent timing bug).
     time.sleep(1.5)
     # Catat jumlah dropdown visible sebelum (baseline)
     try:
@@ -1140,9 +800,6 @@ def click_first_dropdown_item(driver, timeout=8):
                 say(f"      [found] dropdown <a>: text='{ux.get('text','')}' href='{ux.get('href','')[:40]}'")
                 el = find_marked(driver, [], timeout=2)
                 if el:
-                    # v8.9: PRIMARY = JS clickSeq (native MouseEvent) — ActionChains intermittent
-                    # (19805 failed, 20451 worked). Same bug class as cell click (v8.1->v8.2)
-                    # + btnCommentAttachment (v8.3->v8.4), both fixed with JS clickSeq.
                     driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
                     try:
                         driver.execute_script(JS_CLICK_SEQ_SINGLE, el)
@@ -1307,8 +964,6 @@ def recover_to_list(driver, kode):
             time.sleep(1)
     except: pass
 
-
-
 # ============================================================
 # DOWNLOAD WAIT
 # ============================================================
@@ -1439,11 +1094,10 @@ return (function(){
 })();
 """
 
-
 JS_READ_CABANG = JS_VIS + """
 return (function(){
   // v8.7: label-sibling (EXACT "Cabang" + nextElementSibling) jadi PRIMARY method.
-  //       PROVEN dari dump JS_DUMP_INFO_LAINNYA yg nemu [15] label='Cabang' value='1287.CBIWAR'.
+  //       Pattern dari dump JS_DUMP_INFO_LAINNYA (label 'Cabang' + nextElementSibling).
   //       v8.6 salah baca 'Tanggal' karena label-sibling pakai 'parent children scan' (greedy)
   //       + match pakai startsWith('CABANG') (ke-match 'Cabang:' dll). v8.7: EXACT match +
   //       nextElementSibling (sama persis kayak dump). KO observable + input[name=branch] jadi
@@ -1455,7 +1109,7 @@ return (function(){
   }
   function read(doc){
     // 1. PRIMARY (v8.7): label-sibling — EXACT "Cabang" label + nextElementSibling value.
-    //    PROVEN dari JS_DUMP_INFO_LAINNYA: dump nemu [15] label='Cabang' value='1287.CBIWAR'
+    //    Pattern dari JS_DUMP_INFO_LAINNYA: label 'Cabang' + nextElementSibling
     //    class='indent-1 required' via lbl.nextElementSibling innerText. v8.6 salah karena
     //    pakai 'parent children scan' (greedy, ambil sibling pertama yg non-empty = 'Tanggal').
     //    v8.7: EXACT match (case-insensitive, bukan contains/startsWith — hindari 'Cabang:' /
@@ -1539,7 +1193,6 @@ return (function(){
 })()
 """
 
-
 def click_info_lainnya_tab(driver, timeout=8):
     """Klik tab 'Info lainnya' di detail form.
     Return True kalau ketemu & di-klik (atau sudah aktif), False kalau nggak ketemu.
@@ -1562,12 +1215,8 @@ def click_info_lainnya_tab(driver, timeout=8):
         time.sleep(0.3)
     return False
 
-
 def dump_info_lainnya_fields(driver):
-    """Diagnostic: dump ALL label+value pairs + Cabang-containing elements in Info Lainnya panel.
-    v8.6: kelihatan DIMANA field Cabang beneran + value-nya supaya v8.7 bisa tulis selector persis
-    (bukan tebak label sibling). Dipanggil sekali di awal extract_cabang_value sebelum extraction.
-    """
+    """Diagnostic: dump semua pasangan label+value di panel Info Lainnya."""
     switch_top(driver)
     try:
         st = driver.execute_script(JS_DUMP_INFO_LAINNYA)
@@ -1594,21 +1243,10 @@ def dump_info_lainnya_fields(driver):
         say(f"      (no field with 'cabang'/'branch' in label or value)")
     say(f"    ===== END DUMP =====\n")
 
-
 def extract_cabang_value(driver, timeout=10):
-    """Baca value Cabang dari panel 'Info Lainnya'. v8.6: dump fields first + log method matched.
-    Return string cabang (e.g. '1310.GRTSUM') atau None.
-    Strategy (urut paling reliable -> fallback, dibungkus JS_READ_CABANG yg return {value, method}):
-      1. KO observable vm.formData.branch().name  (pattern accurate_bot.py verify_form_observables)
-      2. KO vm.formData.branchId() + lookup acc.staticData.branchListOption() -> .name
-      3. input[name='branch'].value (build ada yg set value langsung)
-      4. label 'Cabang' + sibling value scan (akomodasi layout non-KO)
-      5. recursive iframe scan (detail form bisa ada di iframe)
-    v8.6 DIAGNOSTIC: panggil dump_info_lainnya_fields(driver) di awal supaya kelihatan SEMUA field
-    di panel Info Lainnya — termasuk field STATUS (bukan Cabang) yg sebelumnya kebaca salah
-    akibat label sibling scan greedy. Plus log method yg match + value-nya supaya kelihatan
-    jalan mana yg salah baca.
-    """
+    """Baca value Cabang dari panel Info Lainnya. Urutan: KO observable
+    formData.branch() -> branchId+branchListOption -> input branch ->
+    label sibling -> recursive iframe. Return string atau None."""
     # DIAGNOSTIC: dump all fields first (one-shot snapshot, no retry biar nggak spam output)
     dump_info_lainnya_fields(driver)
 
@@ -1619,7 +1257,6 @@ def extract_cabang_value(driver, timeout=10):
         try:
             switch_top(driver)
             res = driver.execute_script(JS_READ_CABANG)
-            # v8.6: JS_READ_CABANG return {value, method} (atau null)
             if res and isinstance(res, dict):
                 val = (res.get('value') or '').strip()
                 if val:
@@ -1636,7 +1273,6 @@ def extract_cabang_value(driver, timeout=10):
         time.sleep(0.3)
     say(f"    [method=none] cabang tidak terbaca setelah {timeout}s -> fallback TanpaCabang")
     return None
-
 
 def extract_tanggal_value(driver, timeout=5):
     """v8.9: baca value input[name='transDate'] dari detail form = tanggal transaksi.
@@ -1661,7 +1297,6 @@ def extract_tanggal_value(driver, timeout=5):
         time.sleep(0.5)
     return None
 
-
 def sanitize_for_filename(value):
     """Buang karakter Windows-forbidden + control chars (newline, tab, dll) utk filename.
     Titik DIPERTAHANKAN (format cabang spt '1310.GRTSUM' butuh titik utuh).
@@ -1678,19 +1313,10 @@ def sanitize_for_filename(value):
     value = re.sub(r'\s+', ' ', value).strip()
     return value
 
-
 def rename_download_file(original_path, kode, tanggal, cabang):
-    """Rename file ke {kode}_{tanggal}_{cabang}.{ext}. v8.9: tanggal = date value from form.
-    v8.9 (dari v8.8): sebelumnya filename pakai literal 'Tanggal' (BUKAN date value).
-    User clarify 'Tanggal' should be ACTUAL DATE dari input[name='transDate'] (e.g.
-    '24/09/2026' -> diformat '24-09-2026'). Fallback literal 'Tanggal' kalau None.
-    - ext = os.path.splitext(original_path)[1]  (pertahankan .pdf / .xls / .xlsx asli)
-    - cabang None/empty/unsanitizable -> fallback 'TanpaCabang'
-    - tanggal None/empty/unsanitizable -> fallback 'Tanggal' (v8.3-v8.8 literal behavior)
-    - Retry rename 3x (0.5s) utk antisipasi file masih locked Chrome sesaat setelah download
-    - Kalau target sudah ada, tambahkan suffix _1, _2, dst biar nggak overwrite
-    - Return path baru, atau path asli kalau rename gagal (file tetap ada, cuma nggak ke-rename)
-    """
+    """Rename file ke {kode}_{tanggal}_{cabang}.{ext}. Kalau target sudah
+    ada, tambah suffix _1/_2. Retry 3x (file bisa ter-lock Chrome).
+    Return path baru, atau path asli kalau rename gagal."""
     if not original_path or not os.path.exists(original_path):
         return original_path
     ext = os.path.splitext(original_path)[1]
@@ -1719,7 +1345,6 @@ def rename_download_file(original_path, kode, tanggal, cabang):
     # Kalau rename gagal 3x, kembalikan path asli (file tetap ada, cuma nggak ke-rename)
     say(f"    [WARNING] Rename gagal 3x (file locked?). Pakai nama asli: {os.path.basename(original_path)}")
     return original_path
-
 
 # ============================================================
 # MAIN — proses 1 atau lebih kode (loop)
@@ -1761,14 +1386,9 @@ def process_one_kode(driver, kode, fr, seq, total):
         say_step("Klik dropdown Dokumen")
         how = click_first_dropdown_item(driver, timeout=8)
         if not how:
-            # v8.5 DIAGNOSTIC: jangan SKIP dibilang "no document" — itu MASKS bug.
-            # Kita nggak tahu apakah dokumen ada sampe bisa detect dropdown dgn reliable.
-            # Fail dgn E_DROPDOWN. (v8.7: step 3.5 dump dihapus — switch_top+execute_script
-            # di dump bikin dropdown auto-close. Jadi nggak ada dump utk lihat lagi.)
             say_step("Klik dropdown", "FAIL")
             say(f"     → Dropdown tidak ditemukan (8s). Mungkin SJ ini TANPA dokumen,")
             say(f"       atau btnCommentAttachment click nggak trigger jQuery dropdown handler.")
-            # v8.14 DIAGNOSTIC: capture state utk root cause analysis
             dump_state_snapshot(driver, "E_DROPDOWN_FAIL")
             screenshot_fail(driver, kode, "E_DROPDOWN")
             recover_to_list(driver, kode)
@@ -1818,9 +1438,6 @@ def process_one_kode(driver, kode, fr, seq, total):
             else:
                 cabang = "TanpaCabang"
                 say(f"    Cabang : {cabang} (fallback)")
-            # v8.9: extract Tanggal (date value from input[name='transDate']).
-            # Dari v8.8 dump utk 20451: [14] INPUT:transDate value='24/09/2026'.
-            # Format: replace '/' -> '-' -> '24-09-2026'. Fallback literal 'Tanggal'.
             tanggal_raw = extract_tanggal_value(driver, timeout=5)
             if tanggal_raw:
                 tanggal = tanggal_raw.replace('/', '-')  # "24/09/2026" -> "24-09-2026"
@@ -1843,8 +1460,6 @@ def process_one_kode(driver, kode, fr, seq, total):
         # 8. Tutup tab detail
         say_step("Tutup detail")
         close_detail_tab(driver, kode, timeout=10)
-        # v8.8: user confirm ada loading setelah close tab detail -> tunggu search box
-        # (input[name=keyword]) visible lagi = list view udah ready buat kode berikutnya.
         say_step("Tunggu list ready")
         end = time.time() + 10
         list_ready = False
@@ -1867,23 +1482,23 @@ def process_one_kode(driver, kode, fr, seq, total):
             say_step("List ready", "WARN")
 
         dt = time.time() - t0
-        say(f"  \u2705 Selesai \u2014 {fname} ({dt:.1f}s)")
+        say(f"  [OK] Selesai — {fname} ({dt:.1f}s)")
+        say(f"  Sudah download ke-{seq} dari {total}")
         return True, fname
 
     except Exception as e:
-        say(f"  \u274c [ERROR] {type(e).__name__}: {e}")
+        say(f"  [ERROR] {type(e).__name__}: {e}")
         traceback.print_exc()
         recover_to_list(driver, kode)
         return False, "E_UNEXPECTED"
 
 def main():
-    say_section("DOWNLOAD SJ GIS — PEMINDAHAN BARANG (v8.13)")
+    say_section("DOWNLOAD SJ GIS — PEMINDAHAN BARANG")
     say(f"  Folder  : {DOWNLOAD_DIR}")
     if not os.path.isdir(DOWNLOAD_DIR):
-        say(f"  ❌ Folder Downloads tidak ditemukan: {DOWNLOAD_DIR}")
+        say(f"  [ERROR] Folder Downloads tidak ditemukan: {DOWNLOAD_DIR}")
         sys.exit(1)
 
-    # v8.12: baca dari env var SJ_GIS_KODES (dari UI subprocess). Kalau kosong, input() manual.
     raw = os.environ.get("SJ_GIS_KODES", "").strip()
     if raw:
         say(f"  Kode    : {raw[:80]} (dari UI)")
@@ -1897,10 +1512,6 @@ def main():
     kodes = [k for k in kodes if KODE_RE.match(k) or True]  # accept all non-empty
     say(f"  Total   : {len(kodes)} kode")
 
-    # v8.15: connect_chrome() sekarang punya logging jujur sendiri (cek DevTools
-    # asli + verify session). Dua baris v8.13/v8.14 berikut DIHAPUS karena
-    # MENIPU: say_step() default-nya print 'OK' SEBELUM koneksi dibuat, jadi
-    # user lihat 'Connect Chrome 9222.... OK' padahal koneksi gagal setelahnya.
     driver = connect_chrome()
 
     say_step("Cari frame list")
@@ -1911,23 +1522,6 @@ def main():
         sys.exit(1)
     say_step("Frame list", "OK")
 
-    # v8.14 FIX: Cleanup state sebelum proses first item.
-    # Root cause (verified via diagnostic dump):
-    #   connect_chrome() connect ke EXISTING Chrome (debuggerAddress).
-    #   State Chrome = state terakhir user. Kalau user tinggal detail tab SJ lain
-    #   kebuka sebelum run tool (text='Data Baru' atau kode SJ lama), item 1 mulai
-    #   dengan state KOTOR: 2-3 tabs kebuka → dropdown btnCommentAttachment click
-    #   nggak reliable → E_DROPDOWN.
-    #
-    # PREVIOUS FIX (v8.14 first attempt): recover_to_list(driver, "INIT").
-    # GAGAL karena close_detail_tab hanya cari tab dengan text include kode "INIT".
-    # Tab "Data Baru" (sisa session lama) nggak match → return True early (false success)
-    # tanpa close apapun. Diagnostic POST_CLEANUP prove: tab count tetap 2.
-    #
-    # NEW FIX (v8.14 second attempt): close_all_detail_tabs(driver).
-    # Function ini scan SEMUA i.icon-cancel-2.smaller visible + click satu-satu.
-    # Tidak butuh kode — close tab apapun yang ada tombol close-nya.
-    # Setelah close all, baru click btnToggleList utk ensure list view active.
     say_step("Cleanup state")
     try:
         # Dump pre-cleanup state utk verify hipotesis (ada berapa tab? btn visible?)
@@ -1956,6 +1550,8 @@ def main():
     for i, kode in enumerate(kodes, 1):
         ok, result = process_one_kode(driver, kode, fr, i, len(kodes))
         results.append((kode, ok, result))
+        downloaded = sum(1 for _, o, _ in results if o)
+        say(f"  Sudah download: {downloaded} dari {len(kodes)} kode")
         if i < len(kodes):
             say(f"  (cooldown 1s)")
             time.sleep(1)
@@ -1976,10 +1572,6 @@ def main():
     summary.append(f"Folder  : {DOWNLOAD_DIR}")
     say_summary_box(summary)
 
-    # v8.13: output marker lines for UI parsing (placed AFTER the human-readable
-    # summary loop, BEFORE the final closing banner). UI (ui_app.py v4.13)
-    # parses the 'SJ_RESULT_FAIL:' line to populate the 'Kode Gagal' card.
-    # If a list is empty -> marker still emitted with empty payload after colon.
     ok_kodes = [kode for kode, ok, result in results if ok]
     failed_kodes = [kode for kode, ok, result in results if not ok]
     say_marker(f"SJ_RESULT_OK: {', '.join(ok_kodes)}")
@@ -1989,10 +1581,8 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        say(f"  ❌ [FATAL] {type(e).__name__}: {e}")
+        say(f"  [FATAL] {type(e).__name__}: {e}")
         traceback.print_exc()
-        say("     → Kirim error ini ke saya, jangan tutup dulu.")
-    # v8.12: kalau dipanggil via UI (SJ_GIS_KODES set / IA_UI_MODE=1),
-    # skip prompt akhir (subprocess tidak punya TTY -> input() akan hang / EOF).
+        say("     → Simpan/copy pesan error ini bila perlu dilaporkan.")
     if not os.environ.get("SJ_GIS_KODES") and not os.environ.get("IA_UI_MODE"):
         input("\nTekan Enter untuk keluar...")

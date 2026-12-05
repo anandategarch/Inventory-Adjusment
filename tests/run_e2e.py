@@ -18,8 +18,7 @@ Reproduksi lingkungan produksi user SETIA-SETIANYA:
      membaca 12 transaksi, mendownload 12 file XLS (dengan suffix
      Keterangan dari grid + dari detail), exit 0.
   5. FASE 3 (EMPTY): jalankan v7.4 dengan grid KOSONG (?empty=1). HARUS
-     gagal JUJUR: 'grid ADA tapi 0 transaksi terbaca' (bukan pesan
-     menyesatkan lama), exit 1 — bukti pesan error baru actionable.
+     gagal dengan pesan 'grid ADA tapi 0 transaksi terbaca', exit 1.
 
 Cara pakai:
   python tests/run_e2e.py                # semua fase
@@ -296,7 +295,7 @@ def phase_new(env):
 
 
 def phase_empty(env):
-    log(f"\n{'='*72}\n=== FASE 3 — DIAGNOSTIK JUJUR (grid ADA tapi 0 baris) ===\n{'='*72}")
+    log(f"\n{'='*72}\n=== FASE 3 — DIAGNOSTIK GRID KOSONG (grid ADA tapi 0 baris) ===\n{'='*72}")
     if not env.load_empty_grid():
         check("F3: tab Accurate bisa di-reload mode empty", False)
         return
@@ -304,8 +303,8 @@ def phase_empty(env):
     code, out, dt = run_script(SCRIPT, timeout=180)
     log(out.rstrip())
     log(f"\n--- FASE 3 selesai: exit {code}, {dt:.1f}s ---")
-    check("F3: exit 1 (gagal jujur)", code == 1, f"exit={code}")
-    check("F3: pesan 'grid ADA tapi 0 transaksi terbaca' (bukan pesan menyesatkan lama)",
+    check("F3: exit 1 (gagal sesuai harapan)", code == 1, f"exit={code}")
+    check("F3: pesan 'grid ADA tapi 0 transaksi terbaca'",
           "grid ADA tapi 0 transaksi terbaca" in out)
     check("F3: saran soal filter 'Pembuat Data' actionable",
           "Pembuat Data" in out)
